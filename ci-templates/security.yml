@@ -221,10 +221,21 @@ secret_detection:
         - "deny.toml"
 
 # Full cargo-deny check (all checks)
+#
+# Advisories run with every feature so cargo-deny sees the crates
+# cargo-audit reads from the lockfile: at default features core hid two
+# advisories behind its non-shipping diagnostic-scanner feature. The other
+# checks keep default features because all of core's features pull in
+# openssl, which its bans deny (ADR-086 amendment 2026-11-29 item 3,
+# vauchi/private#1413). Both run even when the first fails.
 .security-deny:
   stage: security
   script:
-    - cargo deny check
+    - |
+      deny_status=0
+      cargo deny --all-features check advisories || deny_status=1
+      cargo deny check bans licenses sources || deny_status=1
+      exit "$deny_status"
 
 # ============================================================
 # Ready-to-Use Security Jobs
