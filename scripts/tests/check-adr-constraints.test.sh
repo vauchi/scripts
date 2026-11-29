@@ -184,6 +184,47 @@ assert_eq "unusual source filenames preserve production checks" "1" "$(rc "$core
 assert_eq "unusual source filename names the Platform rule" "1" "$(says "$core" 'no Platform trait')"
 rm -rf "$core"
 
+# Exchange tests are pure input/output: events in, commands out (ADR-031).
+# A test that defines its own double of a trait is no longer that.
+for seeded in \
+    'struct MockTransport;' \
+    'pub(crate) struct FakeBleLink { sent: Vec<u8> }' \
+    'enum StubRadio { On, Off }' \
+    'trait DummyChannel { fn send(&self); }' \
+    'impl Transport for MockTransport {}' \
+    'impl<T: Clone> exchange::Channel<T> for FakeBleLink {}'; do
+    for file in vauchi-core/tests/it/exchange_session_tests.rs \
+        vauchi-app/tests/it/ble_exchange_wiring_tests.rs \
+        vauchi-app/tests/steps/exchange.rs; do
+        core=$(make_core)
+        mkdir -p "$core/$(dirname "$file")"
+        printf '%s\n' "$seeded" > "$core/$file"
+        assert_eq "an exchange test defining a double fails: $seeded in $file" "1" "$(rc "$core")"
+        assert_eq "it names the exchange-test rule" "1" "$(says "$core" 'exchange tests are pure input/output')"
+        rm -rf "$core"
+    done
+done
+
+core=$(make_core)
+mkdir -p "$core/vauchi-core/tests/it"
+printf 'use vauchi_core::exchange::MockProximityVerifier;\nfn verifier() -> MockProximityVerifier { MockProximityVerifier::success() }\n' \
+    > "$core/vauchi-core/tests/it/exchange_session_tests.rs"
+assert_eq "an exchange test using the library's proximity seam passes" "0" "$(rc "$core")"
+rm -rf "$core"
+
+core=$(make_core)
+mkdir -p "$core/vauchi-core/tests/it"
+printf 'struct MockRevocationSender;\nimpl RevocationSender for MockRevocationSender {}\n' \
+    > "$core/vauchi-core/tests/it/device_revocation_tests.rs"
+assert_eq "a double in a test that is not an exchange test passes" "0" "$(rc "$core")"
+rm -rf "$core"
+
+core=$(make_core)
+mkdir -p "$core/vauchi-core/src/exchange"
+printf 'struct MockTransport;\n' > "$core/vauchi-core/src/exchange/session.rs"
+assert_eq "production exchange code is the other rules' business" "0" "$(rc "$core")"
+rm -rf "$core"
+
 for mode in checkout export; do
     parent=$(mktemp -d)
     mkdir -p "$parent/src"
