@@ -14,6 +14,7 @@ fetch is replaced by a copy of the local checker, whose pinned hash
 test_the_pinned_hash_is_the_checker_in_this_repository holds to the file."""
 
 import hashlib
+import os
 import shutil
 import subprocess
 import tempfile
@@ -70,7 +71,7 @@ def job_script() -> str:
     return "\n".join(lines) + "\n"
 
 
-def run_job(files: dict[str, str]):
+def run_job(files: dict[str, str], audit_ignores: str | None = None):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         work = root / "repo"
@@ -81,8 +82,11 @@ def run_job(files: dict[str, str]):
         work.mkdir(exist_ok=True)
         script = root / "job.sh"
         script.write_text(job_script(), encoding="utf-8")
+        env = {key: value for key, value in os.environ.items() if key != "AUDIT_IGNORES"}
+        if audit_ignores is not None:
+            env["AUDIT_IGNORES"] = audit_ignores
         return subprocess.run(
-            [BASH, str(script)], cwd=work, capture_output=True, text=True
+            [BASH, str(script)], cwd=work, env=env, capture_output=True, text=True
         )
 
 
@@ -112,6 +116,27 @@ def test_an_expired_entry_fails_the_job():
     result = run_job({"deny.toml": deny_toml(expired)})
     assert result.returncode == 1
     assert "expired: review-by 2026-01-01" in result.stderr
+
+
+def test_a_deny_toml_under_a_path_with_spaces_is_checked_once():
+    result = run_job({"web demo/deny.toml": deny_toml(VALID_REASON)})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("OK: ") == 1
+    assert "web demo/deny.toml" in result.stdout
+
+
+def test_a_legacy_audit_ignores_variable_fails_the_job():
+    result = run_job({"deny.toml": deny_toml(VALID_REASON)},
+                     audit_ignores="--ignore RUSTSEC-2026-0543")
+    assert result.returncode == 1
+    assert "AUDIT_IGNORES is set" in result.stderr
+
+
+def test_legacy_cargo_audit_ignores_fail_the_job():
+    result = run_job({"deny.toml": deny_toml(VALID_REASON),
+                      ".cargo/audit.toml": '[advisories]\nignore = ["RUSTSEC-2026-0044"]\n'})
+    assert result.returncode == 1
+    assert ".cargo/audit.toml still ignores RUSTSEC-2026-0044" in result.stderr
 
 
 def test_a_repository_without_deny_toml_fails():

@@ -19,6 +19,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from datetime import date, timedelta
 from pathlib import Path
 
 import yaml
@@ -30,13 +31,25 @@ CHECKER = REPO / "scripts" / "check-advisory-exceptions.py"
 BASH = shutil.which("bash")
 PYTHON = shutil.which("python3")
 
-DENY_TOML = """\
+# The script checks expiry against the real date, so review-by moves with it.
+REVIEW_BY = (date.today() + timedelta(days=30)).isoformat()
+
+
+def reason(review_by: str = REVIEW_BY) -> str:
+    return (
+        "issue=vauchi/private#1274; owner=maintainer; class=warning; "
+        f"introduced=2026-11-20; review-by={review_by}; exit=upstream fix; "
+        "reached only through a non-shipping feature"
+    )
+
+
+DENY_TOML = f"""\
 [advisories]
 version = 2
 unused-ignored-advisory = "deny"
 ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "chrono, see the record" },
-    { id = "RUSTSEC-2024-0436", reason = "paste, see the record" },
+    {{ id = "RUSTSEC-2026-0543", reason = "{reason()}" }},
+    {{ id = "RUSTSEC-2024-0436", reason = "{reason()}" }},
 ]
 """
 
@@ -69,7 +82,8 @@ def audit_script() -> str:
     return "\n".join(lines) + "\n"
 
 
-def run_audit(deny_toml: str | None, audit_ignores: str | None, with_python: bool = True):
+def run_audit(deny_toml: str | None, audit_ignores: str | None,
+              python: str | None = "real"):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         work = root / "repo"
@@ -83,8 +97,11 @@ def run_audit(deny_toml: str | None, audit_ignores: str | None, with_python: boo
         (bin_dir / "cargo").chmod(0o755)
         for tool in ("cp", "mkdir"):
             (bin_dir / tool).symlink_to(shutil.which(tool))
-        if with_python:
+        if python == "real":
             (bin_dir / "python3").symlink_to(PYTHON)
+        elif python == "without-tomllib":
+            (bin_dir / "python3").write_text("#!/bin/sh\nexit 1\n")
+            (bin_dir / "python3").chmod(0o755)
         if deny_toml is not None:
             (work / "deny.toml").write_text(deny_toml, encoding="utf-8")
         script = root / "audit.sh"
@@ -117,10 +134,25 @@ def test_without_deny_toml_only_the_legacy_ignores_apply():
 
 
 def test_a_missing_python_fails_before_cargo_audit_runs():
-    result, cargo_args = run_audit(DENY_TOML, None, with_python=False)
+    result, cargo_args = run_audit(DENY_TOML, None, python=None)
     assert result.returncode != 0
-    assert "python3 is required" in result.stderr
+    assert "python3 3.11 or newer is required" in result.stderr
     assert cargo_args is None
+
+
+def test_a_python_without_tomllib_fails_before_cargo_audit_runs():
+    result, cargo_args = run_audit(DENY_TOML, None, python="without-tomllib")
+    assert result.returncode != 0
+    assert "python3 3.11 or newer is required" in result.stderr
+    assert cargo_args is None
+
+
+def test_an_expired_entry_is_reported_again_by_cargo_audit():
+    expired = DENY_TOML.replace(f"review-by={REVIEW_BY}", "review-by=2026-01-01", 1)
+    result, cargo_args = run_audit(expired, None)
+    assert result.returncode == 0, result.stderr
+    assert cargo_args == ["audit", "--deny", "warnings", "--ignore", "RUSTSEC-2024-0436"]
+    assert "NOT IGNORED: RUSTSEC-2026-0543: expired" in result.stderr
 
 
 def test_an_unreadable_deny_toml_fails_before_cargo_audit_runs():

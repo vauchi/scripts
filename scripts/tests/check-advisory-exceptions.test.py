@@ -176,20 +176,70 @@ def test_an_unreadable_file_fails_instead_of_reporting_no_exceptions():
     assert problems[0].startswith("cannot parse: ")
 
 
+def flags_for(text: str):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "deny.toml"
+        path.write_text(text, encoding="utf-8")
+        return CHECK.audit_flags(path, TODAY)
+
+
 def test_cargo_audit_flags_come_from_the_same_list():
     text = deny_toml(
         entry("RUSTSEC-2026-0543", WARNING_REASON),
         entry("RUSTSEC-2023-0071", VULNERABILITY_REASON),
     )
+    assert flags_for(text) == (
+        ["--ignore", "RUSTSEC-2026-0543", "--ignore", "RUSTSEC-2023-0071"],
+        [],
+    )
+
+
+def test_an_expired_or_incomplete_entry_stops_suppressing_cargo_audit():
+    # Fails closed without the lint job: cargo-audit reports the advisory again.
+    expired = WARNING_REASON.replace("review-by=2027-02-15", "review-by=2026-11-30")
+    text = deny_toml(
+        entry("RUSTSEC-2026-0543", expired),
+        entry("RUSTSEC-2026-0555", "chrono-tz, see the record"),
+        entry("RUSTSEC-2023-0071", VULNERABILITY_REASON),
+    )
+    flags, notices = flags_for(text)
+    assert flags == ["--ignore", "RUSTSEC-2023-0071"]
+    assert notices == [
+        "NOT IGNORED: RUSTSEC-2026-0543: expired: review-by 2026-11-30 is before 2026-12-01",
+        "NOT IGNORED: RUSTSEC-2026-0555: missing issue=",
+    ]
+
+
+def test_bare_legacy_ids_stay_ignored_until_their_repository_migrates():
+    assert flags_for(deny_toml('"RUSTSEC-2026-0543"')) == (
+        ["--ignore", "RUSTSEC-2026-0543"],
+        [],
+    )
+
+
+def test_an_id_that_could_become_a_cargo_audit_option_is_refused():
+    for hostile in ('"--db=/tmp/fake"', '"RUSTSEC-2026-0543 --no-fetch"', '"RUSTSEC-*"'):
+        try:
+            flags_for(deny_toml(hostile))
+        except ValueError as error:
+            assert "not a RUSTSEC- or GHSA- advisory id" in str(error)
+        else:
+            raise AssertionError(f"{hostile} was passed to cargo-audit")
+
+
+def test_legacy_cargo_audit_ignores_beside_deny_toml_fail_the_check():
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "deny.toml"
-        path.write_text(text, encoding="utf-8")
-        assert CHECK.audit_flags(path) == [
-            "--ignore",
-            "RUSTSEC-2026-0543",
-            "--ignore",
-            "RUSTSEC-2023-0071",
+        root = Path(tmp)
+        path = root / "deny.toml"
+        path.write_text(deny_toml(entry("RUSTSEC-2026-0543", WARNING_REASON)), "utf-8")
+        (root / ".cargo").mkdir()
+        legacy = root / ".cargo" / "audit.toml"
+        legacy.write_text('[advisories]\nignore = ["RUSTSEC-2026-0044"]\n', "utf-8")
+        assert CHECK.exception_problems(path, TODAY) == [
+            ".cargo/audit.toml still ignores RUSTSEC-2026-0044; move it into deny.toml"
         ]
+        legacy.write_text("[advisories]\nignore = []\n", "utf-8")
+        assert CHECK.exception_problems(path, TODAY) == []
 
 
 def test_the_command_line_checks_and_prints_flags():
@@ -205,8 +255,14 @@ def test_the_command_line_checks_and_prints_flags():
             assert CHECK.main(["check", "--today", "2026-12-01", str(clean), str(stale)]) == 1
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
-            assert CHECK.main(["audit-flags", str(clean)]) == 0
+            assert CHECK.main(["audit-flags", "--today", "2026-12-01", str(clean)]) == 0
         assert printed.getvalue() == "--ignore RUSTSEC-2026-0543\n"
+        hostile = root / "hostile.toml"
+        hostile.write_text(deny_toml('"--db=/tmp/fake"'), "utf-8")
+        refused = io.StringIO()
+        with contextlib.redirect_stdout(refused), contextlib.redirect_stderr(quiet):
+            assert CHECK.main(["audit-flags", str(hostile)]) == 1
+        assert refused.getvalue() == ""
 
 
 if __name__ == "__main__":
