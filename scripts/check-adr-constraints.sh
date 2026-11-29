@@ -17,19 +17,37 @@
 #   - vauchi-core never depends on vauchi-app, not even for its tests: the
 #     crates form a strict chain, so a change to vauchi-app never reaches
 #     vauchi-core's build or tests (vauchi/private#1230)
-# And in every .rs file, tests included, because tests are where mocks live:
+# And in every project .rs file, tests included, because tests are where mocks live:
 #   - never mock crypto (ADR-002): no Mock/Fake/Stub/Dummy crypto type and no
 #     hand-written impl of a crypto trait; a storage or relay double is fine
 #
 # Exits 1 naming each broken rule; exits 1 when the checkout is missing,
 # so a wrong path cannot pass as "clean".
 
-set -eu
+set -euo pipefail
 
 CORE="${1:-}"
 if [ -z "$CORE" ] || [ ! -d "$CORE" ]; then
     echo "check-adr-constraints: no core checkout at '${CORE}'" >&2
     exit 1
+fi
+CORE=$(cd -- "$CORE" && pwd -P)
+scan_dir=$(mktemp -d "${TMPDIR:-/tmp}/vauchi-adr.XXXXXX")
+trap 'rm -rf "$scan_dir"' EXIT
+
+# CI restores dependency caches beside project files; tracked sources must
+# still be checked even when their paths also match repository ignores (#773).
+if [ -e "$CORE/.git" ] || [ -L "$CORE/.git" ]; then
+    if ! git -C "$CORE" ls-files --cached --others --exclude-standard -z > "$scan_dir/files"; then
+        echo "check-adr-constraints: unable to enumerate project files" >&2
+        exit 1
+    fi
+else
+    if ! (cd -- "$CORE" && find . \( -name .git -o -name .cargo -o -name target \) -type d -prune \
+        -o \( -type f -o -type l \) -print0) > "$scan_dir/files"; then
+        echo "check-adr-constraints: unable to enumerate exported project files" >&2
+        exit 1
+    fi
 fi
 
 HARDWARE_WORDS='Ble|BLE|Nfc|NFC|Accelerometer|Camera|Audio|Location|Biometric|Usb|USB|Wifi|WiFi'
@@ -48,52 +66,55 @@ report() {
     printf 'adr-constraints: %s\n%s\n\n' "$rule" "$hits" >&2
 }
 
-# Production sources of every crate, never tests, benches or build output.
-sources() {
-    find "$CORE" -path '*/target' -prune -o -path '*/src/*' -name '*.rs' -print
+scan() {
+    local scope="$1" pattern="$2" path file status
+    while IFS= read -r -d '' path; do
+        file="$CORE/${path#./}"
+        case "$scope" in
+            production) case "$file" in */src/*.rs) ;; *) continue ;; esac ;;
+            manifests) case "$file" in */Cargo.toml) ;; *) continue ;; esac ;;
+            core-manifest) [ "$file" = "$CORE/vauchi-core/Cargo.toml" ] || continue ;;
+            rust) case "$file" in *.rs) ;; *) continue ;; esac ;;
+        esac
+        if grep -H -n -E -- "$pattern" "$file"; then
+            :
+        else
+            status=$?
+            [ "$status" -eq 1 ] || return 1
+        fi
+    done < "$scan_dir/files"
 }
 
-grep_sources() {
-    sources | while IFS= read -r file; do
-        grep -n -E "$1" "$file" | sed "s|^|$file:|"
-    done
+check() {
+    local rule="$1" scope="$2" pattern="$3" hits
+    if ! scan "$scope" "$pattern" > "$scan_dir/hits"; then
+        printf 'check-adr-constraints: source scan failed for %s\n' "$rule" >&2
+        exit 1
+    fi
+    hits=$(cat "$scan_dir/hits")
+    report "$rule" "$hits"
 }
 
-report "no Platform trait in core (ADR-030/031)" \
-    "$(grep_sources '(^|[^A-Za-z0-9_])trait[[:space:]]+Platform([^A-Za-z0-9_]|$)')"
+check "no Platform trait in core (ADR-030/031)" production \
+    '(^|[^A-Za-z0-9_])trait[[:space:]]+Platform([^A-Za-z0-9_]|$)'
 
-report "hardware depends on Core, never the reverse (#957): a core crate names a hardware crate" \
-    "$(find "$CORE" -path '*/target' -prune -o -name Cargo.toml -print \
-        | while IFS= read -r manifest; do
-            grep -n -E "^[[:space:]]*($HARDWARE_CRATES)[[:space:]]*=|package[[:space:]]*=[[:space:]]*\"($HARDWARE_CRATES)\"" \
-                "$manifest" | sed "s|^|$manifest:|"
-        done)"
+check "hardware depends on Core, never the reverse (#957): a core crate names a hardware crate" manifests \
+    "^[[:space:]]*($HARDWARE_CRATES)[[:space:]]*=|package[[:space:]]*=[[:space:]]*\"($HARDWARE_CRATES)\""
 
-report "vauchi-core never depends on vauchi-app, not even for its tests (#1230)" \
-    "$(manifest="$CORE/vauchi-core/Cargo.toml"
-        if [ -f "$manifest" ]; then
-            grep -n -E '^[[:space:]]*vauchi-app[[:space:]]*[.=]|package[[:space:]]*=[[:space:]]*"vauchi-app"' \
-                "$manifest" | sed "s|^|$manifest:|"
-        fi)"
+check "vauchi-core never depends on vauchi-app, not even for its tests (#1230)" core-manifest \
+    '^[[:space:]]*vauchi-app[[:space:]]*[.=]|package[[:space:]]*=[[:space:]]*"vauchi-app"'
 
-report "no hardware trait or mock hardware type in core (ADR-031, ADR-077)" \
-    "$(grep_sources "pub[[:space:]]+(trait|struct)[[:space:]]+(Mock)?($HARDWARE_WORDS)[A-Za-z0-9_]*($HARDWARE_ROLES)([^A-Za-z0-9_]|$)")"
+check "no hardware trait or mock hardware type in core (ADR-031, ADR-077)" production \
+    "pub[[:space:]]+(trait|struct)[[:space:]]+(Mock)?($HARDWARE_WORDS)[A-Za-z0-9_]*($HARDWARE_ROLES)([^A-Za-z0-9_]|$)"
 
-report "no Transport generic on user-facing types (ADR-030): Vauchi and AppEngine take no type parameter" \
-    "$(grep_sources 'pub[[:space:]]+struct[[:space:]]+(Vauchi|AppEngine)[[:space:]]*<')"
+check "no Transport generic on user-facing types (ADR-030): Vauchi and AppEngine take no type parameter" production \
+    'pub[[:space:]]+struct[[:space:]]+(Vauchi|AppEngine)[[:space:]]*<'
 
-report "Core never calls hardware (ADR-030/031, ADR-077): a core crate names an OS hardware crate" \
-    "$(find "$CORE" -path '*/target' -prune -o -name Cargo.toml -print \
-        | while IFS= read -r manifest; do
-            grep -n -E "^[[:space:]]*($OS_HARDWARE_CRATES)[[:space:]]*=|package[[:space:]]*=[[:space:]]*\"($OS_HARDWARE_CRATES)\"" \
-                "$manifest" | sed "s|^|$manifest:|"
-        done)"
+check "Core never calls hardware (ADR-030/031, ADR-077): a core crate names an OS hardware crate" manifests \
+    "^[[:space:]]*($OS_HARDWARE_CRATES)[[:space:]]*=|package[[:space:]]*=[[:space:]]*\"($OS_HARDWARE_CRATES)\""
 
-report "never mock crypto (ADR-002): use real crypto operations" \
-    "$(find "$CORE" -path '*/target' -prune -o -name '*.rs' -print | while IFS= read -r file; do
-        grep -n -E "(struct|enum)[[:space:]]+(Mock|Fake|Stub|Dummy)[A-Za-z0-9_]*($CRYPTO_WORDS)|impl([[:space:]]*<[^>]*>)?[[:space:]]+([A-Za-z0-9_]+::)*($CRYPTO_TRAITS)([[:space:]]*<[^>]*>)?[[:space:]]+for[[:space:]]" \
-            "$file" | sed "s|^|$file:|"
-    done)"
+check "never mock crypto (ADR-002): use real crypto operations" rust \
+    "(struct|enum)[[:space:]]+(Mock|Fake|Stub|Dummy)[A-Za-z0-9_]*($CRYPTO_WORDS)|impl([[:space:]]*<[^>]*>)?[[:space:]]+([A-Za-z0-9_]+::)*($CRYPTO_TRAITS)([[:space:]]*<[^>]*>)?[[:space:]]+for[[:space:]]"
 
 if [ "$failures" -gt 0 ]; then
     echo "check-adr-constraints: $failures rule(s) broken; see _private/.claude/rules/adr-constraints.md" >&2

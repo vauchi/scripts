@@ -140,5 +140,63 @@ rm -rf "$core"
 
 assert_eq "a missing directory fails rather than passing" "1" "$(rc /nonexistent/core)"
 
+make_git_core() {
+    core=$(make_core)
+    git -C "$core" init --quiet
+    printf '.cargo/\nignored-cache/\ntarget/\n' > "$core/.gitignore"
+    git -C "$core" add .
+    printf '%s' "$core"
+}
+
+for mode in checkout export; do
+    if [ "$mode" = checkout ]; then core=$(make_git_core); else core=$(make_core); fi
+    mkdir -p "$core/.cargo/registry/dependency/src" "$core/target/generated/src"
+    printf 'struct MockCipher;\nimpl RngCore for DependencyRng {}\npub trait Platform {}\n' \
+        > "$core/.cargo/registry/dependency/src/lib.rs"
+    printf '[dependencies]\ncpal = "1"\nvauchi-hardware = "1"\n' \
+        > "$core/.cargo/registry/dependency/Cargo.toml"
+    printf 'struct FakeSigner;\n' > "$core/target/generated/src/lib.rs"
+    assert_eq "$mode ignores dependency and build caches" "0" "$(rc "$core")"
+    rm -rf "$core"
+done
+
+core=$(make_git_core)
+mkdir -p "$core/ignored-cache/crate/src" "$core/vauchi-core/tests"
+printf 'struct FakeSigner;\n' > "$core/ignored-cache/crate/src/lib.rs"
+assert_eq "checkout follows repository cache ignores" "0" "$(rc "$core")"
+printf 'struct MockCipher;\n' > "$core/vauchi-core/tests/local.rs"
+assert_eq "untracked project crypto violations still fail" "1" "$(rc "$core")"
+assert_eq "untracked project violation names the crypto rule" "1" "$(says "$core" 'never mock crypto')"
+rm -rf "$core"
+
+core=$(make_git_core)
+mkdir -p "$core/.cargo/authored/src"
+printf 'struct MockCipher;\n' > "$core/.cargo/authored/src/lib.rs"
+git -C "$core" add -f .cargo/authored/src/lib.rs
+assert_eq "tracked code cannot hide behind a cache ignore" "1" "$(rc "$core")"
+assert_eq "tracked ignored code names the crypto rule" "1" "$(says "$core" 'never mock crypto')"
+rm -rf "$core"
+
+core=$(make_git_core)
+mkdir -p "$core/vauchi-core/src/names with spaces"
+printf 'pub trait Platform {}\n' > "$core/vauchi-core/src/names with spaces/a|b.rs"
+assert_eq "unusual source filenames preserve production checks" "1" "$(rc "$core")"
+assert_eq "unusual source filename names the Platform rule" "1" "$(says "$core" 'no Platform trait')"
+rm -rf "$core"
+
+for backend in git grep find; do
+    if [ "$backend" = find ]; then core=$(make_core); else core=$(make_git_core); fi
+    tools=$(mktemp -d)
+    printf '#!/bin/sh\nexit 2\n' > "$tools/$backend"
+    chmod +x "$tools/$backend"
+    result=0
+    output=$(PATH="$tools:$PATH" "$SCRIPT" "$core" 2>&1) || result=$?
+    assert_eq "failed $backend backend fails validation" "1" "$result"
+    clean=0
+    case "$output" in *'check-adr-constraints: clean'*) clean=1 ;; esac
+    assert_eq "failed $backend backend never reports clean" "0" "$clean"
+    rm -rf "$tools" "$core"
+done
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
