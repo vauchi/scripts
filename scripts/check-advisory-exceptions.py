@@ -23,9 +23,16 @@ or not. Neither tool knows expiry, so this check enforces it: review-by may
 not have passed, nor lie more than 30 days (vulnerability) or 90 days
 (warning) ahead.
 
+`audit-flags` fails closed: an entry whose metadata fails the check is not
+passed to cargo-audit, so an expired exception turns the audit red even in
+a repository that does not run `check`. Bare IDs, the pre-amendment format,
+are still passed until their repository migrates, and an ID that is not an
+advisory ID is refused outright because the flags are word-split by the
+shell into cargo-audit's arguments.
+
 Usage:
     check-advisory-exceptions.py check [--today YYYY-MM-DD] DENY_TOML...
-    check-advisory-exceptions.py audit-flags DENY_TOML
+    check-advisory-exceptions.py audit-flags [--today YYYY-MM-DD] DENY_TOML
 """
 from __future__ import annotations
 
@@ -120,6 +127,42 @@ def field_problems(fields: dict[str, str], unknown: list[str], evidence: str,
     return problems
 
 
+def entry_problems(item: object, position: int, today: date) -> tuple[str | None, list[str]]:
+    """The entry's advisory ID, or None when it has no usable one, and its problems."""
+    if isinstance(item, str):
+        if not ADVISORY_ID.match(item):
+            return None, [f"{item}: not a RUSTSEC- or GHSA- advisory id"]
+        return item, [f"{item}: write it as {{ id, reason }} with the exception metadata"]
+    advisory_id = item.get("id") if isinstance(item, dict) else None
+    if not isinstance(advisory_id, str):
+        return None, [f"ignore entry {position}: no id"]
+    if not ADVISORY_ID.match(advisory_id):
+        return None, [f"{advisory_id}: not a RUSTSEC- or GHSA- advisory id"]
+    reason = item.get("reason")
+    fields, unknown, evidence = parse_reason(reason if isinstance(reason, str) else "")
+    return advisory_id, [
+        f"{advisory_id}: {problem}"
+        for problem in field_problems(fields, unknown, evidence, today)
+    ]
+
+
+def legacy_audit_problems(deny_path: Path) -> list[str]:
+    legacy = deny_path.parent / ".cargo" / "audit.toml"
+    if not legacy.exists():
+        return []
+    try:
+        ignored = load_advisories(legacy).get("ignore", [])
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        return [f"cannot parse .cargo/audit.toml: {error}"]
+    if not ignored:
+        return []
+    noun = "it" if len(ignored) == 1 else "them"
+    return [
+        f".cargo/audit.toml still ignores {', '.join(map(str, ignored))}; "
+        f"move {noun} into deny.toml"
+    ]
+
+
 def exception_problems(path: Path, today: date) -> list[str]:
     try:
         advisories = load_advisories(path)
@@ -134,39 +177,34 @@ def exception_problems(path: Path, today: date) -> list[str]:
 
     seen: set[str] = set()
     for position, item in enumerate(advisories.get("ignore", []), start=1):
-        if isinstance(item, str):
-            problems.append(
-                f"{item}: write it as {{ id, reason }} with the exception metadata"
-            )
-            continue
-        advisory_id = item.get("id") if isinstance(item, dict) else None
-        if not isinstance(advisory_id, str):
-            problems.append(f"ignore entry {position}: no id")
-            continue
-        if not ADVISORY_ID.match(advisory_id):
-            problems.append(f"{advisory_id}: not a RUSTSEC- or GHSA- advisory id")
-            continue
+        advisory_id, item_problems = entry_problems(item, position, today)
         if advisory_id in seen:
             problems.append(f"{advisory_id}: listed twice")
             continue
+        if advisory_id:
+            seen.add(advisory_id)
+        problems += item_problems
+    return problems + legacy_audit_problems(path)
+
+
+def audit_flags(path: Path, today: date) -> tuple[list[str], list[str]]:
+    """cargo-audit's --ignore flags, and a notice for each entry left out."""
+    flags: list[str] = []
+    notices: list[str] = []
+    seen: set[str] = set()
+    for position, item in enumerate(load_advisories(path).get("ignore", []), start=1):
+        advisory_id, problems = entry_problems(item, position, today)
+        if advisory_id is None:
+            raise ValueError(problems[0])
+        if advisory_id in seen:
+            continue
         seen.add(advisory_id)
-        reason = item.get("reason")
-        if not isinstance(reason, str):
-            reason = ""
-        fields, unknown, evidence = parse_reason(reason)
-        problems += [
-            f"{advisory_id}: {problem}"
-            for problem in field_problems(fields, unknown, evidence, today)
-        ]
-    return problems
-
-
-def audit_flags(path: Path) -> list[str]:
-    flags = []
-    for item in load_advisories(path).get("ignore", []):
-        advisory_id = item if isinstance(item, str) else item.get("id")
+        if problems and not isinstance(item, str):
+            detail = "; ".join(problem.split(": ", 1)[1] for problem in problems)
+            notices.append(f"NOT IGNORED: {advisory_id}: {detail}")
+            continue
         flags += ["--ignore", advisory_id]
-    return flags
+    return flags, notices
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -176,18 +214,25 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--today", type=date.fromisoformat, default=None)
     check.add_argument("deny_files", nargs="+", type=Path)
     flags = commands.add_parser("audit-flags", help="print cargo-audit --ignore flags")
+    flags.add_argument("--today", type=date.fromisoformat, default=None)
     flags.add_argument("deny_file", type=Path)
     args = parser.parse_args(argv)
+    today = args.today or datetime.now(timezone.utc).date()
 
     if args.command == "audit-flags":
         try:
-            print(" ".join(audit_flags(args.deny_file)))
+            ignore_flags, notices = audit_flags(args.deny_file, today)
         except (OSError, tomllib.TOMLDecodeError) as error:
             print(f"FAIL: {args.deny_file}: cannot parse: {error}", file=sys.stderr)
             return 1
+        except ValueError as error:
+            print(f"FAIL: {args.deny_file}: {error}", file=sys.stderr)
+            return 1
+        for notice in notices:
+            print(notice, file=sys.stderr)
+        print(" ".join(ignore_flags))
         return 0
 
-    today = args.today or datetime.now(timezone.utc).date()
     failed = False
     for path in args.deny_files:
         problems = exception_problems(path, today)

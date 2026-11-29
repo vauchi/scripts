@@ -180,15 +180,15 @@ secret_detection:
     - |
       export FETCH_SCRIPT_PATH="scripts/check-advisory-exceptions.py"
       export FETCH_SCRIPT_OUTPUT=".advisory-exceptions/check-advisory-exceptions.py"
-      export FETCH_SCRIPT_SHA256="340830c0782440658908d4ecf0ea341d70be4b77b1867fd750c4224975eab765"
+      export FETCH_SCRIPT_SHA256="dd13233a7bd422df2b2917c141113d408146f309de4af4817e45b440eeb5443c"
       mkdir -p .advisory-exceptions
     - !reference [.verified-fetch-script, before_script]
     - |
       set -euo pipefail
       DENY_IGNORES=""
       if [ -f deny.toml ]; then
-        if ! command -v python3 >/dev/null 2>&1; then
-          echo "ERROR: python3 is required to read deny.toml's advisory exceptions (vauchi/private#1277)" >&2
+        if ! python3 -c 'import tomllib' >/dev/null 2>&1; then
+          echo "ERROR: python3 3.11 or newer is required to read deny.toml's advisory exceptions (vauchi/private#1277)" >&2
           exit 1
         fi
         DENY_IGNORES=$(python3 "$FETCH_SCRIPT_OUTPUT" audit-flags deny.toml)

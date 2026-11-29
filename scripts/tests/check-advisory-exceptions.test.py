@@ -206,7 +206,8 @@ def test_an_expired_or_incomplete_entry_stops_suppressing_cargo_audit():
     assert flags == ["--ignore", "RUSTSEC-2023-0071"]
     assert notices == [
         "NOT IGNORED: RUSTSEC-2026-0543: expired: review-by 2026-11-30 is before 2026-12-01",
-        "NOT IGNORED: RUSTSEC-2026-0555: missing issue=",
+        "NOT IGNORED: RUSTSEC-2026-0555: missing issue=; missing owner=; "
+        "missing class=; missing introduced=; missing review-by=; missing exit=",
     ]
 
 

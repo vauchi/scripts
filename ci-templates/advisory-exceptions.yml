@@ -17,7 +17,9 @@ include:
 # (ADR-086 item 2 and its 2026-11-29 amendment, vauchi/private#1277).
 # Neither cargo-deny nor cargo-audit knows expiry, so this job enforces it;
 # it runs on schedules as well so an entry expires into a red pipeline even
-# when nobody touches the repository. Pure Python, no cargo: seconds.
+# when nobody touches the repository. Once a repository runs it, its old
+# lists (AUDIT_IGNORES, a non-empty .cargo/audit.toml) fail here. Pure
+# Python, no cargo: seconds.
 .advisory-exceptions-job:
   stage: lint
   image: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/python:3.11-slim
@@ -29,16 +31,22 @@ include:
     - |
       export FETCH_SCRIPT_PATH="scripts/check-advisory-exceptions.py"
       export FETCH_SCRIPT_OUTPUT=".advisory-exceptions/check-advisory-exceptions.py"
-      export FETCH_SCRIPT_SHA256="340830c0782440658908d4ecf0ea341d70be4b77b1867fd750c4224975eab765"
+      export FETCH_SCRIPT_SHA256="dd13233a7bd422df2b2917c141113d408146f309de4af4817e45b440eeb5443c"
       mkdir -p .advisory-exceptions
     - !reference [.verified-fetch-script, before_script]
   script:
     - |
       set -euo pipefail
-      deny_files=$(find . -name deny.toml -not -path './target/*' -not -path './.advisory-exceptions/*' | sort)
-      [ -n "$deny_files" ] || { echo "ERROR: no deny.toml in this repository"; exit 1; }
-      # shellcheck disable=SC2086 # one path per word is the point
-      python3 .advisory-exceptions/check-advisory-exceptions.py check $deny_files
+      if [ -n "${AUDIT_IGNORES:-}" ]; then
+        echo "ERROR: AUDIT_IGNORES is set; move its IDs into deny.toml and remove it (vauchi/private#1277)" >&2
+        exit 1
+      fi
+      if [ -z "$(find . -name deny.toml -not -path './target/*' -not -path './.advisory-exceptions/*' -print -quit)" ]; then
+        echo "ERROR: no deny.toml in this repository" >&2
+        exit 1
+      fi
+      find . -name deny.toml -not -path './target/*' -not -path './.advisory-exceptions/*' \
+        -exec python3 .advisory-exceptions/check-advisory-exceptions.py check {} +
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
