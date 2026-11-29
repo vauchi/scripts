@@ -167,14 +167,34 @@ secret_detection:
 # repo that caught it, web-demo, was also the only one passing this
 # flag. An advisory nobody is told about is not a check.
 #
-# Per-repo exceptions go in AUDIT_IGNORES as `--ignore RUSTSEC-…`
-# flags, next to a comment naming the record and the exit condition.
-# Set it in the repo's top-level `variables:` so the RC-tag audit
-# (.rc-security-audit) inherits the same list; unset means none.
+# Per-repo exceptions live in deny.toml (ADR-086 amendment 2026-11-29,
+# vauchi/private#1277): cargo-audit accepts only bare IDs, so its --ignore
+# flags are generated from deny.toml by check-advisory-exceptions.py.
+# AUDIT_IGNORES still applies, before them, until a repository has moved
+# its list into deny.toml; the RC-tag audit (.rc-security-audit) runs this
+# same script. The checker is fetched even without a deny.toml so a broken
+# fetch fails here, not on the first repository that adds one.
 .security-audit:
   stage: security
   script:
-    - cargo audit --deny warnings ${AUDIT_IGNORES:-}
+    - |
+      export FETCH_SCRIPT_PATH="scripts/check-advisory-exceptions.py"
+      export FETCH_SCRIPT_OUTPUT=".advisory-exceptions/check-advisory-exceptions.py"
+      export FETCH_SCRIPT_SHA256="340830c0782440658908d4ecf0ea341d70be4b77b1867fd750c4224975eab765"
+      mkdir -p .advisory-exceptions
+    - !reference [.verified-fetch-script, before_script]
+    - |
+      set -euo pipefail
+      DENY_IGNORES=""
+      if [ -f deny.toml ]; then
+        if ! command -v python3 >/dev/null 2>&1; then
+          echo "ERROR: python3 is required to read deny.toml's advisory exceptions (vauchi/private#1277)" >&2
+          exit 1
+        fi
+        DENY_IGNORES=$(python3 "$FETCH_SCRIPT_OUTPUT" audit-flags deny.toml)
+      fi
+      # shellcheck disable=SC2086 # each flag and advisory ID is one word
+      cargo audit --deny warnings ${AUDIT_IGNORES:-} $DENY_IGNORES
 
 # Rust license compliance (cargo-deny)
 .security-licenses:
