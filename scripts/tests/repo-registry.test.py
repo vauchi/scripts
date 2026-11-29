@@ -78,6 +78,15 @@ class RepoRegistryTest(unittest.TestCase):
     def test_scenario_roots_are_the_repos_whose_tests_carry_annotations(self) -> None:
         self.assertEqual(run(self.root, "scenario-roots").stdout.split(), ["core"])
 
+    def test_tooling_clone_targets_follow_the_registry_including_nested_paths(self) -> None:
+        with (self.root / "repos.toml").open("a") as stream:
+            stream.write('\n[[repo]]\nname="new-tool"\npath="utils/new-tool"\n'
+                         'clone_url="git@gitlab.com:vauchi/utils/new-tool.git"\n')
+        result = run(self.root, "tooling-clones")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(),
+                         "git@gitlab.com:vauchi/utils/new-tool.git,utils/new-tool")
+
     def test_check_passes_when_every_list_matches(self) -> None:
         result = run(self.root, "check", str(self.root))
         self.assertEqual(result.returncode, 0, result.stdout)

@@ -35,6 +35,7 @@ mkdir -p "$work/bin"
 cat > "$work/bin/curl" <<'STUB'
 #!/bin/sh
 case "$*" in
+    */groups/*) printf '[{"path":"core","path_with_namespace":"vauchi/core","visibility":"public"},{"path":"e2e","path_with_namespace":"vauchi/e2e","visibility":"public"}]\n200' ;;
     */jobs*) printf '[{"name":"test:unit","status":"failed","allow_failure":false},{"name":"lint:fmt","status":"failed","allow_failure":false}]\n200' ;;
     */pipelines*) printf '[{"id":1,"status":"failed","duration":60,"created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-01T00:01:00Z"}]\n200' ;;
     *) printf '[]\n200' ;;
