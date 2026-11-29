@@ -126,6 +126,11 @@ class CompositionArchitectureTests(unittest.TestCase):
         )
         self.assert_failure(self.run_check(), "tui-display/Cargo.toml")
 
+    def test_a_fence_that_never_closes_hides_nothing(self) -> None:
+        unclosed = LOCAL_OVERRIDES.replace("# <<< setup-path-overrides END\n", "")
+        self.write("tui-display/Cargo.toml", cargo("vauchi-contract") + unclosed)
+        self.assert_failure(self.run_check(), "tui-display/Cargo.toml")
+
     def test_an_unfenced_patch_of_a_core_crate_still_fails(self) -> None:
         self.write(
             "tui-display/Cargo.toml",

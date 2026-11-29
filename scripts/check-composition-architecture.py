@@ -22,6 +22,32 @@ REQUIRED_CARGO_SHELLS = (
 )
 REQUIRED_APP_DEPENDENCIES = {"vauchi-core", "vauchi-app", "vauchi-contract", "vauchi-linux-hw"}
 SOURCE_SUFFIXES = {".cpp", ".h", ".hpp"}
+# The fence path-overrides.sh writes around its local [patch] block.
+LOCAL_OVERRIDES_BEGIN = "# >>> setup-path-overrides BEGIN"
+LOCAL_OVERRIDES_END = "# <<< setup-path-overrides END"
+
+
+def without_local_overrides(manifest_text: str) -> str:
+    """The manifest without the block `just setup-path-overrides` appends.
+
+    That block patches Core crates to local paths for development and can
+    never be committed (the pre-commit hook refuses it), so it says nothing
+    about what a shell depends on (vauchi/private#1431). A fence that is
+    opened and never closed is kept, so its content is still checked.
+    """
+    kept: list[str] = []
+    fenced: list[str] | None = None
+    for line in manifest_text.splitlines(keepends=True):
+        if fenced is None:
+            if line.startswith(LOCAL_OVERRIDES_BEGIN):
+                fenced = [line]
+            else:
+                kept.append(line)
+        else:
+            fenced.append(line)
+            if line.startswith(LOCAL_OVERRIDES_END):
+                fenced = None
+    return "".join(kept + (fenced or []))
 
 
 class CompositionChecker:
@@ -54,7 +80,9 @@ class CompositionChecker:
 
     def dependency_names(self, manifest: Path) -> set[str]:
         try:
-            document = tomllib.loads(manifest.read_text(encoding="utf-8"))
+            document = tomllib.loads(
+                without_local_overrides(manifest.read_text(encoding="utf-8"))
+            )
         except (OSError, tomllib.TOMLDecodeError) as error:
             self.errors.append(f"cannot read manifest {manifest}: {error}")
             return set()
