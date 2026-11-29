@@ -38,7 +38,11 @@ include:
 
 variables:
   # SAST Configuration
-  SAST_EXCLUDED_PATHS: "target/, node_modules/, dist/, builds/, cache/, tmp/, tests/fixtures/"
+  # .cargo/ and .cargo-*/ are Cargo homes inside the project directory
+  # (rust-base.yml's CARGO_HOME, core's per-job homes) that GIT_CLEAN_FLAGS
+  # keeps between jobs; scanning them reports third-party crates
+  # (vauchi/private#1427).
+  SAST_EXCLUDED_PATHS: "target/, node_modules/, dist/, builds/, cache/, tmp/, tests/fixtures/, .cargo/, .cargo-*/"
   SAST_EXCLUDED_ANALYZERS: ""
   SAST_ANALYZER_IMAGE_TAG: "5"
   # semgrep's default 5 s per rule and file is charged the file's parse time
@@ -50,7 +54,7 @@ variables:
   SAST_SCANNER_ALLOWED_CLI_OPTS: "--max-target-bytes=1000000 --timeout=30"
 
   # Secret Detection
-  SECRET_DETECTION_EXCLUDED_PATHS: "target/, node_modules/, builds/, cache/, tmp/"
+  SECRET_DETECTION_EXCLUDED_PATHS: "target/, node_modules/, builds/, cache/, tmp/, .cargo/, .cargo-*/"
   SECRET_DETECTION_HISTORIC_SCAN: "false"
 
 
