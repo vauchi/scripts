@@ -3,7 +3,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
-python3 - "$root/ci-templates/rust-base.yml" <<'PYTHON'
+# uv only when PyYAML is missing and uv exists, as check-ci-yaml-parse.sh
+# and the pre-push hook's .test.py loop do (private#490, private#1431).
+if python3 -c 'import yaml' 2>/dev/null; then
+    python_run=(python3)
+elif command -v uv >/dev/null 2>&1; then
+    python_run=(uv run -q --with pyyaml python3)
+else
+    echo "persistent-registry-cache.test: needs python3 with PyYAML, or uv to fetch it" >&2
+    exit 2
+fi
+"${python_run[@]}" - "$root/ci-templates/rust-base.yml" <<'PYTHON'
 import hashlib
 import sys
 import yaml
