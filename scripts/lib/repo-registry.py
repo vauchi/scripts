@@ -13,6 +13,7 @@ Usage:
     repo-registry.py public           # space-separated public repo names
     repo-registry.py private          # private repo name (or empty)
     repo-registry.py tooling          # space-separated tooling repo names
+    repo-registry.py tooling-clones   # space-separated clone_url,path pairs
     repo-registry.py all              # space-separated all repo names
     repo-registry.py mobile           # space-separated mobile repo names
     repo-registry.py has-ci           # space-separated repos with CI
@@ -170,6 +171,9 @@ def main(argv: list[str]) -> int:
 
     if cmd == "tooling":
         print(" ".join(r["name"] for r in _repos() if r.get("clone_url")))
+        return 0
+    if cmd == "tooling-clones":
+        print(" ".join(f"{r['clone_url']},{r['path']}" for r in _repos() if r.get("clone_url")))
         return 0
     if cmd == "ops":
         if len(argv) != 2:

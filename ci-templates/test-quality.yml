@@ -138,10 +138,13 @@ quality:metrics-dashboard:
     - git -C /tmp/scripts checkout -q --detach FETCH_HEAD
     - chmod +x /tmp/scripts/scripts/engineering-metrics.sh
     - |
-      # Clone all Rust repos for local measurement
+      # The root registry owns the roster, including app/hardware/display
+      # components. Local Rust measurements need only its Rust entries.
       mkdir -p /tmp/workspace
-      for repo in core relay cli tui e2e; do
-        git clone --depth=1 "https://gitlab-ci-token:${CI_JOB_TOKEN}@gitlab.com/vauchi/${repo}.git" "/tmp/workspace/${repo}" 2>/dev/null || true
+      git clone --depth=1 "https://gitlab.com/vauchi/vauchi.git" /tmp/workspace/root
+      cd /tmp/workspace
+      for repo in $(python3 /tmp/scripts/scripts/lib/repo-registry.py query 'ecosystem=rust public=true'); do
+        git clone --depth=1 "https://gitlab.com/vauchi/${repo}.git" "/tmp/workspace/${repo}"
       done
     - |
       VAUCHI_ROOT=/tmp/workspace \

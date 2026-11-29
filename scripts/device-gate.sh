@@ -598,7 +598,7 @@ gate_linux() {
     local rc=0
     # Same invocation as `just test-atspi-gtk`.
     run_with_timeout "$FLOW_TIMEOUT" \
-        bash linux-gtk/tests/atspi/run-tests.sh -v --tb=short -k "not test_snapshots" \
+        bash gtk-display/tests/atspi/run-tests.sh -v --tb=short -k "not test_snapshots" \
         >"$log" 2>&1 || rc=$?
     local dur=$((SECONDS - start))
     local status

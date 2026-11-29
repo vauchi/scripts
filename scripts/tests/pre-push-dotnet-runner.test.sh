@@ -111,7 +111,7 @@ check "a repository with no test project fails" "1" "$(run "$empty")"
 check "it says there is nothing to run" "1" "$(grep -c 'FAILED: no test project' "$work/out")"
 
 # PATH with every directory that holds a dotnet left out, the stand-in's too.
-without_dotnet=$(printf '%s' "$PATH" | tr ':' '\n' | while IFS= read -r entry; do
+without_dotnet=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r entry; do
     if [ ! -x "$entry/dotnet" ] && [ ! -x "$entry/dotnet.exe" ]; then printf '%s:' "$entry"; fi
 done)
 : > "$work/log"
@@ -120,7 +120,7 @@ check "a host without dotnet fails" "1" "$status"
 check "it names dotnet" "1" "$(grep -c 'FAILED: dotnet is not installed' "$work/out")"
 
 check "the runner restores and installs nothing of its own" "0" \
-    "$(grep -vE '^\s*#' "$RUNNER" | grep -cE 'dotnet (restore|tool|workload|nuget)|pip install|apt|winget')"
+    "$(grep -vE '^[[:space:]]*#' "$RUNNER" | grep -cE 'dotnet (restore|tool|workload|nuget)|pip install|apt|winget')"
 
 # The hook reaches the runner, and C# counts as code.
 net_line=$(grep -n 'dotnet-check.sh' "$HOOK" | head -1 | cut -d: -f1)

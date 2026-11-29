@@ -42,19 +42,12 @@ OUTPUT_JSON=false
 DATE=$(date +%Y-%m-%d)
 
 # Rust repos with test code
-CORE_REPOS=("core/vauchi-core" "core/vauchi-protocol" "core/vauchi-platform")
-CLIENT_REPOS=("relay" "cli-display" "tui-display")
+CORE_REPOS=()
+CLIENT_REPOS=()
 ALL_RUST_REPOS=("${CORE_REPOS[@]}" "${CLIENT_REPOS[@]}")
 
 # GitLab project IDs (slug → path for API)
-declare -A GITLAB_PROJECTS=(
-    [core]="vauchi/core"
-    [relay]="vauchi/relay"
-    [cli-display]="vauchi/cli-display"
-    [tui-display]="vauchi/tui-display"
-    [ios]="vauchi/ios"
-    [e2e]="vauchi/e2e"
-)
+declare -A GITLAB_PROJECTS=()
 
 # ─── Argument Parsing ─────────────────────────────────────────────
 for arg in "$@"; do
@@ -94,13 +87,22 @@ gitlab_get() {
         echo "null"
         return
     fi
-    curl -s --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
-        "${GITLAB_API}${endpoint}" 2>/dev/null || echo "null"
+    local response status
+    response=$(curl -s --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+        -w '\n%{http_code}' "${GITLAB_API}${endpoint}" 2>/dev/null) || return 1
+    status=$(printf '%s\n' "$response" | tail -1)
+    if [ "$status" != 200 ]; then
+        echo "WARNING: GitLab API ${endpoint} returned HTTP ${status}" >&2
+        [ "${2:-}" != required ] || return 1
+        echo null
+        return
+    fi
+    printf '%s\n' "$response" | sed '$d'
 }
 
 # URL-encode a string
 urlencode() {
-    python3 -c "import urllib.parse; print(urllib.parse.quote('$1', safe=''))"
+    _URLENCODE_INPUT="$1" python3 -c "import urllib.parse, os; print(urllib.parse.quote(os.environ['_URLENCODE_INPUT'], safe=''))"
 }
 
 # ─── Metric Collection ───────────────────────────────────────────
@@ -368,7 +370,79 @@ print(cov if cov else 'N/A')
     fi
 }
 
+# ─── Repository discovery ─────────────────────────────────────────
+# Resolve project scope from the workspace registry, or the active group
+# when installed alone on the metrics host. Never substitute a partial list.
+load_project_scope() {
+    local registry="$VAUCHI_ROOT/repos.toml" roster="" page=1 batch count name path
+    [ -f "$registry" ] || registry="$VAUCHI_ROOT/root/repos.toml"
+    if [ -f "$registry" ]; then
+        roster=$(python3 - "$registry" "$GITLAB_GROUP" <<'PY'
+import sys
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib
+with open(sys.argv[1], 'rb') as stream:
+    repos = tomllib.load(stream)['repo']
+for repo in repos:
+    if repo.get('public'):
+        print(repo['name'] + '\t' + sys.argv[2] + '/' + repo['name'])
+PY
+        ) || return 1
+    else
+        while :; do
+            batch=$(gitlab_get "/groups/$(urlencode "$GITLAB_GROUP")/projects?archived=false&include_subgroups=false&per_page=100&page=$page" required) || return 1
+            count=$(printf '%s' "$batch" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert isinstance(data,list), "GitLab group project scope unavailable"; print(len(data))') || return 1
+            roster+=$(printf '%s' "$batch" | python3 -c '
+import json, re, sys
+for project in json.load(sys.stdin):
+    if project.get("visibility") != "public":
+        continue
+    name, path = project["path"], project["path_with_namespace"]
+    assert re.fullmatch(r"[A-Za-z0-9_.-]+", name), "Invalid project name"
+    assert path.endswith("/" + name), "Invalid project path"
+    print(name + "\t" + path)
+') || return 1
+            roster+=$'\n'
+            [ "$count" -eq 100 ] || break
+            page=$((page + 1))
+        done
+    fi
+    while IFS=$'\t' read -r name path; do
+        [ -n "$name" ] || continue
+        GITLAB_PROJECTS["$name"]="$path"
+    done <<< "$roster"
+    if [ -z "${GITLAB_PROJECTS[core]:-}" ] || [ -z "${GITLAB_PROJECTS[e2e]:-}" ]; then
+        echo 'ERROR: project scope must include core and e2e; metrics were not collected' >&2
+        return 1
+    fi
+}
+
+# Rust-only measurements follow actual Cargo packages, including components.
+load_rust_scope() {
+    local manifest relative
+    CORE_REPOS=()
+    CLIENT_REPOS=()
+    for manifest in "$VAUCHI_ROOT"/core/*/Cargo.toml; do
+        [ -f "$manifest" ] || continue
+        relative="${manifest#"$VAUCHI_ROOT"/}"
+        CORE_REPOS+=("${relative%/Cargo.toml}")
+    done
+    for manifest in "$VAUCHI_ROOT"/*/Cargo.toml; do
+        [ -f "$manifest" ] || continue
+        relative="${manifest#"$VAUCHI_ROOT"/}"
+        case "$relative" in core/*|_private/*) continue ;; esac
+        CLIENT_REPOS+=("${relative%/Cargo.toml}")
+    done
+    ALL_RUST_REPOS=("${CORE_REPOS[@]}" "${CLIENT_REPOS[@]}")
+}
+
 # ─── Main ─────────────────────────────────────────────────────────
+load_rust_scope
+if $USE_GITLAB && [ -n "${GITLAB_TOKEN:-}" ]; then
+    load_project_scope
+fi
 
 if ! $OUTPUT_JSON; then
     echo "# Engineering Metrics Dashboard (PI-21)"
