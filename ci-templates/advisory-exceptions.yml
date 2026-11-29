@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Usage:
+#   include:
+#     - project: 'vauchi/scripts'
+#       ref: <pinned VAUCHI_SCRIPTS_REF>
+#       file: ['/ci-templates/advisory-exceptions.yml']
+#   check:advisory-exceptions:
+#     extends: [.advisory-exceptions-job]
+
+include:
+  - local: '/ci-templates/verified-fetch.yml'
+
+# Every advisory exception in deny.toml is an owned decision with an expiry
+# (ADR-086 item 2 and its 2026-11-29 amendment, vauchi/private#1277).
+# Neither cargo-deny nor cargo-audit knows expiry, so this job enforces it;
+# it runs on schedules as well so an entry expires into a red pipeline even
+# when nobody touches the repository. Pure Python, no cargo: seconds.
+.advisory-exceptions-job:
+  stage: lint
+  image: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/python:3.11-slim
+  tags: [docker]
+  needs: []
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y --no-install-recommends curl ca-certificates
+    - |
+      export FETCH_SCRIPT_PATH="scripts/check-advisory-exceptions.py"
+      export FETCH_SCRIPT_OUTPUT=".advisory-exceptions/check-advisory-exceptions.py"
+      export FETCH_SCRIPT_SHA256="340830c0782440658908d4ecf0ea341d70be4b77b1867fd750c4224975eab765"
+      mkdir -p .advisory-exceptions
+    - !reference [.verified-fetch-script, before_script]
+  script:
+    - |
+      set -euo pipefail
+      deny_files=$(find . -name deny.toml -not -path './target/*' -not -path './.advisory-exceptions/*' | sort)
+      [ -n "$deny_files" ] || { echo "ERROR: no deny.toml in this repository"; exit 1; }
+      # shellcheck disable=SC2086 # one path per word is the point
+      python3 .advisory-exceptions/check-advisory-exceptions.py check $deny_files
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "schedule"
