@@ -9,10 +9,16 @@
 # elsewhere it is named and left to CI. Nothing is restored or installed
 # here beyond what `dotnet test` does for the project it runs.
 #
-# Usage: dotnet-check.sh <repository root>
+# Usage: dotnet-check.sh <repository root> [--require-compatible]
 set -uo pipefail
 
 root="${1:?usage: dotnet-check.sh <repository root>}"
+require_compatible=0
+case "${2:-}" in
+    '') ;;
+    --require-compatible) require_compatible=1 ;;
+    *) echo "Unknown .NET check option: $2" >&2; exit 2 ;;
+esac
 
 command -v dotnet >/dev/null 2>&1 || {
     echo "FAILED: dotnet is not installed; install the .NET SDK this repository's CI uses." >&2
@@ -26,6 +32,7 @@ case "$host" in
 esac
 
 ran=0
+tested=0
 skipped=0
 for project in "$root"/tests/*/*.csproj "$root"/*.UnitTests/*.UnitTests.csproj; do
     [ -f "$project" ] || continue
@@ -41,6 +48,7 @@ for project in "$root"/tests/*/*.csproj "$root"/*.UnitTests/*.UnitTests.csproj; 
         exit 1
     }
     ran=$((ran + 1))
+    tested=$((tested + 1))
 done
 
 for check in "$root"/ci/tests/*.test.py; do
@@ -54,6 +62,10 @@ for check in "$root"/ci/tests/*.test.py; do
     ran=$((ran + 1))
 done
 
+if [ "$require_compatible" = 1 ] && [ "$tested" = 0 ]; then
+    echo "FAILED: no compatible .NET test project ran on $host." >&2
+    exit 1
+fi
 if [ "$ran" = 0 ] && [ "$skipped" = 0 ]; then
     echo "FAILED: no test project under tests/ or *.UnitTests/, and no ci/tests/*.test.py: nothing was checked." >&2
     exit 1

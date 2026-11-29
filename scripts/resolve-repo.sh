@@ -72,34 +72,43 @@ rm -f "$_repo_registry_tmp"
 if [[ ${#REPO_REGISTRY[@]} -eq 0 ]]; then
     REPO_REGISTRY=(
         "root:.:none"
+        "gitlab-profile:gitlab-profile:none"
+        "scripts:scripts:shell"
+        "assets:assets:none"
         "core:core:rust"
-        "cli:cli:rust"
         "relay:relay:rust"
         "ohttp-relay:ohttp-relay:rust"
-        "tui:tui:rust"
+        "cli-display:cli-display:rust"
+        "tui-display:tui-display:rust"
         "e2e:e2e:rust"
+        "features:features:gherkin"
         "android:android:gradle"
         "ios:ios:xcode"
         "docs:docs:mdbook"
         "spec:spec:mdbook"
         "locales:locales:python"
         "themes:themes:python"
-        "features:features:gherkin"
         "website:website:html"
-        "scripts:scripts:shell"
-        "_private:_private:none"
-        "gitlab-profile:gitlab-profile:none"
-        "github-profile:github-profile:none"
-        "macos:macos:xcode"
-        "windows:windows:dotnet"
-        "linux-gtk:linux-gtk:rust"
-        "contract:contract:rust"
-        "linux-hw:linux-hw:rust"
-        "linux-qt:linux-qt:cmake"
-        "web-demo:web-demo:npm"
-        "assets:assets:none"
         "vauchi-platform-swift:vauchi-platform-swift:swift"
-        "vauchi-platform-kotlin:vauchi-platform-kotlin:gradle"
+        "macos:macos:xcode"
+        "windows-app:windows-app:dotnet"
+        "gtk-display:gtk-display:rust"
+        "qt-display:qt-display:cmake"
+        "web-demo:web-demo:npm"
+        "linux-app:linux-app:rust"
+        "linux-hw:linux-hw:rust"
+        "apple-hw:apple-hw:swift"
+        "apple-display:apple-display:swift"
+        "android-hw:android-hw:gradle"
+        "android-display:android-display:gradle"
+        "windows-hw:windows-hw:dotnet"
+        "windows-display:windows-display:dotnet"
+        "contract:contract:rust"
+        "private:_private:none"
+        "drift-detector:utils/drift-detector:none"
+        "markdown-plan:utils/markdown-plan:none"
+        "rqrr:utils/rqrr:none"
+        "spake2:utils/spake2:none"
     )
 fi
 
@@ -124,12 +133,12 @@ REPOS_FIX="$(_registry_ops fix)"
 REPOS_COVERAGE="$(_registry_ops coverage)"
 REPOS_BENCH="$(_registry_ops bench)"
 if [[ -z "$REPOS_BUILD" ]]; then
-    REPOS_BUILD="core cli relay ohttp-relay tui e2e android ios docs spec linux-gtk macos windows linux-qt web-demo contract linux-hw"
-    REPOS_TEST="core cli relay ohttp-relay tui e2e android ios docs linux-gtk macos windows linux-qt web-demo contract linux-hw"
-    REPOS_FMT="core cli relay ohttp-relay tui e2e ios linux-gtk contract linux-hw"
-    REPOS_LINT="core cli relay ohttp-relay tui e2e android ios docs spec locales themes features scripts linux-gtk macos contract linux-hw"
-    REPOS_FIX="core cli relay ohttp-relay tui e2e ios linux-gtk contract linux-hw"
-    REPOS_COVERAGE="core cli relay ohttp-relay tui e2e ios android linux-gtk contract linux-hw"
+    REPOS_BUILD="core relay ohttp-relay cli-display tui-display e2e android ios docs spec macos windows-app gtk-display qt-display web-demo linux-app linux-hw apple-hw apple-display android-hw android-display windows-hw windows-display contract"
+    REPOS_TEST="core relay ohttp-relay cli-display tui-display e2e android ios docs macos windows-app gtk-display qt-display web-demo linux-app linux-hw apple-hw apple-display android-hw android-display windows-hw windows-display contract"
+    REPOS_FMT="core relay ohttp-relay cli-display tui-display e2e ios gtk-display linux-app linux-hw apple-hw apple-display contract"
+    REPOS_LINT="scripts core relay ohttp-relay cli-display tui-display e2e features android ios docs spec locales themes macos gtk-display linux-app linux-hw apple-hw apple-display android-hw android-display contract"
+    REPOS_FIX="core relay ohttp-relay cli-display tui-display e2e ios gtk-display linux-app linux-hw contract"
+    REPOS_COVERAGE="core relay ohttp-relay cli-display tui-display e2e android ios gtk-display linux-app linux-hw contract"
     REPOS_BENCH="core relay"
 fi
 
@@ -223,6 +232,24 @@ _detect_repo_from_pwd() {
     return 1
 }
 
+repo_supports_op() {
+    local name="$1" operation="$2" allowed
+    case "$operation" in
+        build) allowed="$REPOS_BUILD" ;;
+        test) allowed="$REPOS_TEST" ;;
+        fmt) allowed="$REPOS_FMT" ;;
+        lint) allowed="$REPOS_LINT" ;;
+        fix) allowed="$REPOS_FIX" ;;
+        coverage) allowed="$REPOS_COVERAGE" ;;
+        bench) allowed="$REPOS_BENCH" ;;
+        *) return 1 ;;
+    esac
+    case " $allowed " in
+        *" $name "*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 # Resolve repo argument to a space-separated list of repo names.
 # Args: $1 = user-provided repo arg (may be empty), $2 = operation (build|test|fmt|lint|fix)
 resolve_repo() {
@@ -263,6 +290,10 @@ resolve_repo() {
     # No argument: detect from pwd
     local detected
     if detected=$(_detect_repo_from_pwd); then
+        if [[ "$detected" == root ]]; then
+            echo "$allowed"
+            return 0
+        fi
         if echo " $allowed " | grep -q " $detected "; then
             echo "$detected"
         else
