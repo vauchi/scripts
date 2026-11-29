@@ -155,8 +155,7 @@ if [[ -f "$REPO_ROOT/Cargo.toml" ]]; then
         done <<<"$BAD_REFS"
         if [[ $_BRANCH_BLOCK -eq 1 ]]; then
             echo ""
-            echo "  Dead branch ref(s) in Cargo.toml. Fix:"
-            echo "    just fix-branch-refs   # or manually:"
+            echo "  Dead branch ref(s) in Cargo.toml. Fix manually:"
             echo "    sed -i.bak 's/branch = \"[^\"]*\"/branch = \"main\"/g' Cargo.toml && rm Cargo.toml.bak"
             echo "    cargo update && git add Cargo.toml Cargo.lock"
             exit 1
