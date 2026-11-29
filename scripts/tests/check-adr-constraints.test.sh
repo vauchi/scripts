@@ -184,6 +184,18 @@ assert_eq "unusual source filenames preserve production checks" "1" "$(rc "$core
 assert_eq "unusual source filename names the Platform rule" "1" "$(says "$core" 'no Platform trait')"
 rm -rf "$core"
 
+for mode in checkout export; do
+    parent=$(mktemp -d)
+    mkdir -p "$parent/src"
+    if [ "$mode" = checkout ]; then core=$(make_git_core); else core=$(make_core); fi
+    mv "$core" "$parent/src/core"
+    core="$parent/src/core"
+    mkdir -p "$core/vauchi-core/tests"
+    printf 'pub trait Platform {}\n' > "$core/vauchi-core/tests/support.rs"
+    assert_eq "$mode production scope ignores checkout ancestors named src" "0" "$(rc "$core")"
+    rm -rf "$parent"
+done
+
 for backend in git grep find; do
     if [ "$backend" = find ]; then core=$(make_core); else core=$(make_git_core); fi
     tools=$(mktemp -d)

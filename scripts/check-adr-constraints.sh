@@ -71,7 +71,7 @@ scan() {
     while IFS= read -r -d '' path; do
         file="$CORE/${path#./}"
         case "$scope" in
-            production) case "$file" in */src/*.rs) ;; *) continue ;; esac ;;
+            production) case "/${path#./}" in */src/*.rs) ;; *) continue ;; esac ;;
             manifests) case "$file" in */Cargo.toml) ;; *) continue ;; esac ;;
             core-manifest) [ "$file" = "$CORE/vauchi-core/Cargo.toml" ] || continue ;;
             rust) case "$file" in *.rs) ;; *) continue ;; esac ;;
