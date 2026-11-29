@@ -17,6 +17,7 @@ import hashlib
 import shutil
 import subprocess
 import tempfile
+from datetime import date, timedelta
 from pathlib import Path
 
 import yaml
@@ -27,9 +28,11 @@ CHECKER = REPO / "scripts" / "check-advisory-exceptions.py"
 BASH = shutil.which("bash")
 PYTHON = shutil.which("python3")
 
+# The job checks against the real date, so the fixture's review-by moves with it.
+REVIEW_BY = (date.today() + timedelta(days=30)).isoformat()
 VALID_REASON = (
     "issue=vauchi/private#1274; owner=maintainer; class=warning; "
-    "introduced=2026-11-20; review-by=2099-01-01; exit=rxing drops chrono; "
+    f"introduced=2026-11-20; review-by={REVIEW_BY}; exit=rxing drops chrono; "
     "chrono unmaintained, reached only through rxing"
 )
 
@@ -101,11 +104,11 @@ def test_one_bad_deny_toml_fails_the_job():
     result = run_job({"deny.toml": deny_toml(VALID_REASON),
                       "wasm/deny.toml": '[advisories]\nignore = ["RUSTSEC-2026-0543"]\n'})
     assert result.returncode == 1
-    assert "FAIL: ./wasm/deny.toml: RUSTSEC-2026-0543: write it as" in result.stderr
+    assert "FAIL: wasm/deny.toml: RUSTSEC-2026-0543: write it as" in result.stderr
 
 
 def test_an_expired_entry_fails_the_job():
-    expired = VALID_REASON.replace("review-by=2099-01-01", "review-by=2026-01-01")
+    expired = VALID_REASON.replace(f"review-by={REVIEW_BY}", "review-by=2026-01-01")
     result = run_job({"deny.toml": deny_toml(expired)})
     assert result.returncode == 1
     assert "expired: review-by 2026-01-01" in result.stderr
