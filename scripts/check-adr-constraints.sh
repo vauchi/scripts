@@ -20,6 +20,10 @@
 # And in every project .rs file, tests included, because tests are where mocks live:
 #   - never mock crypto (ADR-002): no Mock/Fake/Stub/Dummy crypto type and no
 #     hand-written impl of a crypto trait; a storage or relay double is fine
+# And in every test file whose path names the exchange (`*/tests/*exchange*.rs`):
+#   - exchange tests are pure input/output (ADR-031): no Mock/Fake/Stub/Dummy
+#     type is defined and no trait is implemented for one. Using the
+#     library's own strategy seam, MockProximityVerifier, is not a definition
 #
 # Exits 1 naming each broken rule; exits 1 when the checkout is missing,
 # so a wrong path cannot pass as "clean".
@@ -58,6 +62,8 @@ OS_HARDWARE_CRATES='btleplug|bluer|bluez-async|nfc1|pcsc|nokhwa|v4l|opencv|cpal|
 CRYPTO_WORDS='Cipher|Aead|Signer|Signature|Signing|Kdf|Hkdf|Hasher|Hash|Rng|Crypto|Encrypt|Decrypt|Ratchet|Seal|Keypair|KeyPair|Kem'
 CRYPTO_TRAITS='RngCore|CryptoRng|CryptoRngCore|Signer|Verifier|Aead|AeadInPlace|AeadCore|KeyInit|Digest|Mac'
 
+TEST_DOUBLE_PREFIXES='Mock|Fake|Stub|Dummy'
+
 failures=0
 report() {
     rule="$1"; hits="$2"
@@ -75,6 +81,7 @@ scan() {
             manifests) case "$file" in */Cargo.toml) ;; *) continue ;; esac ;;
             core-manifest) [ "$file" = "$CORE/vauchi-core/Cargo.toml" ] || continue ;;
             rust) case "$file" in *.rs) ;; *) continue ;; esac ;;
+            exchange-tests) case "/${path#./}" in */tests/*exchange*.rs) ;; *) continue ;; esac ;;
         esac
         if grep -H -n -E -- "$pattern" "$file"; then
             :
@@ -115,6 +122,9 @@ check "Core never calls hardware (ADR-030/031, ADR-077): a core crate names an O
 
 check "never mock crypto (ADR-002): use real crypto operations" rust \
     "(struct|enum)[[:space:]]+(Mock|Fake|Stub|Dummy)[A-Za-z0-9_]*($CRYPTO_WORDS)|impl([[:space:]]*<[^>]*>)?[[:space:]]+([A-Za-z0-9_]+::)*($CRYPTO_TRAITS)([[:space:]]*<[^>]*>)?[[:space:]]+for[[:space:]]"
+
+check "exchange tests are pure input/output: events in, commands out, no double of a trait (ADR-031)" exchange-tests \
+    "(struct|enum|trait)[[:space:]]+($TEST_DOUBLE_PREFIXES)[A-Za-z0-9_]*|impl([[:space:]]*<[^>]*>)?[[:space:]]+[^{;]*[[:space:]]for[[:space:]]+($TEST_DOUBLE_PREFIXES)[A-Za-z0-9_]*"
 
 if [ "$failures" -gt 0 ]; then
     echo "check-adr-constraints: $failures rule(s) broken; see _private/.claude/rules/adr-constraints.md" >&2
