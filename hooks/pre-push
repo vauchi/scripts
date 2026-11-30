@@ -271,7 +271,7 @@ _security_scan() {
 
     # ── Blocking patterns (repo-scoped) ──
 
-    if [[ "$REPO_DIR" == "android" ]]; then
+    if [[ "$REPO_DIR" == "android" || "$REPO_DIR" == "android-app" ]]; then
         # FLAG_SECURE commented out or removed outside debug guard
         if echo "$ADDED_LINES" | grep -i 'FLAG_SECURE' | grep -qiE '//.*FLAG_SECURE|/\*.*FLAG_SECURE'; then
             echo "  SECURITY: FLAG_SECURE appears commented out"
@@ -503,7 +503,7 @@ if [[ "$_STAMP_SKIP" != "1" ]]; then
     }
 
     case "$REPO_DIR" in
-        core|android|e2e)
+        core|android|android-app|e2e)
             time_step "Guard selftests" bash "$HOOK_DIR/../scripts/run-guard-selftests.sh" "$REPO_ROOT"
             ;;
     esac
@@ -859,7 +859,7 @@ if [[ "$_STAMP_SKIP" != "1" ]]; then
 
     # ─── Android/Kotlin repo ─────────────────────────────────────────────
 
-    elif [[ "$REPO_DIR" == "android" ]]; then
+    elif [[ "$REPO_DIR" == "android" || "$REPO_DIR" == "android-app" ]]; then
         cd "$REPO_ROOT"
 
         # JDK 26 emits java.base.jmod files that its own jlink rejects when AGP
