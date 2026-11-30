@@ -41,3 +41,20 @@ git commit -qm 'fixture: annotate relocated test'
 bash "$checker" "$base" > "$scratch/green.log"
 grep -q 'All 1 new test(s) have annotations' "$scratch/green.log"
 echo 'PASS: relocated tests are checked independently of Git copy detection'
+
+# A base the repository does not have (a shallow clone, a mistyped sha)
+# must stop the gate: with no diff it used to count zero new tests and
+# pass (vauchi/private#203).
+missing_base=0000000000000000000000000000000000000001
+if bash "$checker" "$missing_base" > "$scratch/no-base.log" 2>&1; then
+    echo 'FAIL: the gate passed although its diff base does not exist' >&2
+    cat "$scratch/no-base.log" >&2
+    exit 1
+fi
+if grep -q 'nothing to check' "$scratch/no-base.log"; then
+    echo 'FAIL: the gate reported nothing to check for a base it could not read' >&2
+    exit 1
+fi
+grep -q "$missing_base" "$scratch/no-base.log"
+echo 'PASS: an unreadable diff base fails the gate and is named'
+
