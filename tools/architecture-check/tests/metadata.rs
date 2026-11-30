@@ -111,6 +111,33 @@ fn a_normal_dependency_on_the_testkit_fails() {
     );
 }
 
+// @internal — core's build-mode test crate holds only tests of a build
+// without notice-core, so it is accepted and not analysed as production
+// (vauchi/private#1375).
+#[test]
+fn sync_build_modes_is_accepted_and_not_scanned_as_production() {
+    let root = workspace_with(&["vauchi-core", "sync-build-modes"], &[]);
+    let report = analyze_with_generated(root.path(), Some(root.path())).unwrap();
+    assert!(report.modules.contains("vauchi-core/lib"));
+    assert!(!report
+        .modules
+        .iter()
+        .any(|m| m.starts_with("sync-build-modes/")));
+}
+
+// @internal — production must never reach the build-mode tests either.
+#[test]
+fn a_normal_dependency_on_sync_build_modes_fails() {
+    let root = workspace_with(
+        &["vauchi-core", "sync-build-modes"],
+        &[("vauchi-core", "sync-build-modes")],
+    );
+    assert_eq!(
+        analyze_with_generated(root.path(), Some(root.path())).unwrap_err(),
+        "vauchi-core depends on test-only crate sync-build-modes outside dev-dependencies"
+    );
+}
+
 // @internal — the allowlist stays closed: a crate nobody added still fails.
 #[test]
 fn an_unlisted_workspace_crate_still_fails() {
