@@ -182,6 +182,31 @@ CPP
     rm -rf "$root"
 }
 
+# ── 4c. linux-qt URL schemes are not English ────────────────────────────────
+# The Qt shell compares a link against its scheme
+# (QStringLiteral("vauchi://")). The scheme read as hardcoded English and
+# turned the nightly ratchet red from 2026-10-12 (vauchi/private#203). A
+# sentence that mentions a link is still copy.
+test_linux_qt_url_schemes_guard() {
+    root=$(mktemp -d)
+    dir="$root/qt-display/src"
+    mkdir -p "$dir"
+    cat >"$dir/deeplink.cpp" <<'CPP'
+bool isVauchiLink(const QString& link) {
+    if (link.startsWith(QStringLiteral("vauchi://"))) { return true; }
+    return link.startsWith(QStringLiteral("https://vauchi.app/x"));
+}
+void explain(QLabel* label) {
+    // Counted: copy.
+    label->setText("Open the link on your phone");
+}
+CPP
+    out=$("$SCRIPT" "$root")
+    assert_eq "linux_qt: URL schemes not counted, copy is" \
+        "1" "$(extract_counter "$out" linux_qt)"
+    rm -rf "$root"
+}
+
 # ── 5. linux-gtk sentinel — counts .label/.title/.placeholder_text ──────────
 test_linux_gtk_sentinel() {
     root=$(mktemp -d)
@@ -444,6 +469,7 @@ test_windows_sentinel
 test_windows_false_positive_guard
 test_linux_qt_sentinel
 test_linux_qt_protocol_keys_guard
+test_linux_qt_url_schemes_guard
 test_linux_gtk_sentinel
 test_tui_sentinel
 test_cli_sentinel
