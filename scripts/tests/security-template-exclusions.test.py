@@ -47,6 +47,14 @@ class ScannerExclusionsTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn(path, excluded("SECRET_DETECTION_EXCLUDED_PATHS"))
 
+    def test_the_secret_list_has_no_space_an_untrimmed_reader_would_keep(self):
+        """Theory under test (vauchi/private#1427): the secrets analyzer
+        splits on commas without trimming, so " .cargo/" never matched."""
+        raw = yaml.load(TEMPLATE.read_text(), Loader=GitLabLoader)["variables"][
+            "SECRET_DETECTION_EXCLUDED_PATHS"
+        ]
+        self.assertEqual([entry for entry in raw.split(",") if entry != entry.strip()], [])
+
     def test_the_build_output_stays_excluded(self):
         for variable in ("SAST_EXCLUDED_PATHS", "SECRET_DETECTION_EXCLUDED_PATHS"):
             with self.subTest(variable=variable):

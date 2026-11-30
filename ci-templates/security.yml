@@ -54,7 +54,10 @@ variables:
   SAST_SCANNER_ALLOWED_CLI_OPTS: "--max-target-bytes=1000000 --timeout=30"
 
   # Secret Detection
-  SECRET_DETECTION_EXCLUDED_PATHS: "target/, node_modules/, builds/, cache/, tmp/, .cargo/, .cargo-*/"
+  # No space after a comma. Theory under test (vauchi/private#1427): the
+  # secrets analyzer does not trim the entries, so with ", " only the first
+  # one ever matched and .cargo/ was scanned; SAST, which trims, was fine.
+  SECRET_DETECTION_EXCLUDED_PATHS: "target/,node_modules/,builds/,cache/,tmp/,.cargo/,.cargo-*/"
   SECRET_DETECTION_HISTORIC_SCAN: "false"
 
 
