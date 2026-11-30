@@ -1,0 +1,17 @@
+# The cross-repository ratchets gates:workspace-ratchets runs, from the
+# workspace root (run-workspace-ratchets.sh). Baselines may drop, never rise.
+#
+#   blocking|<name>|<command>
+#   known-red|<name>|<issue>|<command>
+#
+# known-red: over its baseline on main, tracked by the issue, reported and
+# not failing the run until it is back under (owner, 2026-11-30).
+blocking|composition-architecture|python3 scripts/scripts/check-composition-architecture.py --root . --baseline scripts/composition-architecture-baseline.json
+blocking|frontend-vocab|scripts/scripts/audit-frontend-vocab.sh --check scripts/scripts/audit-frontend-vocab.baseline.json
+blocking|dispatch-purity|scripts/scripts/audit-dispatch-purity.sh --check scripts/scripts/audit-dispatch-purity.baseline.json
+blocking|app-preferences|scripts/scripts/audit-app-preferences.sh --check scripts/scripts/audit-app-preferences.baseline.json
+blocking|frontend-domain-calls|scripts/scripts/audit-frontend-domain-calls.sh --check scripts/scripts/audit-frontend-domain-calls.baseline.json
+blocking|ui-literals|scripts/scripts/audit-ui-literals.sh --check scripts/scripts/audit-ui-literals.baseline.json
+blocking|frontend-i18n-strings|scripts/scripts/audit-frontend-i18n-strings.sh --check scripts/scripts/audit-frontend-i18n-strings.baseline.json
+known-red|shell-surface|vauchi/private#1446|scripts/scripts/audit-shell-surface.sh --check scripts/scripts/audit-shell-surface.baseline.json
+known-red|loc-budget|vauchi/private#1446|scripts/scripts/loc-budget.sh --check scripts/scripts/loc-budget.baseline.json
