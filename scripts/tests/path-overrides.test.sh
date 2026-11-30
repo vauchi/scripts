@@ -65,8 +65,19 @@ assert_not_contains() {
     fi
 }
 
-# ── 1. Apply writes the fenced block to every consumer Cargo.toml ────
-test_apply_writes_fence() {
+# The fence, in the workspace's own Cargo configuration since ADR-078 item
+# 10 (vauchi/private#1447): cargo reads .cargo/config.toml from the
+# workspace root for every repository below it, so no manifest is touched.
+BEGIN_FENCE="# >>> setup-path-overrides BEGIN"
+END_FENCE="# <<< setup-path-overrides END"
+MANIFESTS="cli tui linux-gtk linux-app web-demo/wasm relay e2e"
+
+root_config() {
+    cat "$1/.cargo/config.toml" 2>/dev/null || true
+}
+
+# ── 1. Apply writes one fenced region to the workspace's cargo config ──
+test_apply_writes_root_config() {
     local root
     root="$(mktemp -d)"
     trap 'rm -rf "$root"' RETURN
@@ -78,51 +89,36 @@ test_apply_writes_fence() {
     set -e
 
     assert_exit "apply exit 0" 0 "$rc"
-    for d in cli tui linux-app relay e2e; do
-        local cargo
-        cargo=$(cat "$root/$d/Cargo.toml")
-        assert_contains "$d has BEGIN fence" "# >>> setup-path-overrides BEGIN" "$cargo"
-        assert_contains "$d has END fence" "# <<< setup-path-overrides END" "$cargo"
-    done
-    # Patches should reference the right relative paths
-    assert_contains "cli patches vauchi-app to ../core" \
-        '../core/vauchi-app' "$(cat "$root/cli/Cargo.toml")"
-    assert_contains "linux-app patches vauchi-core" \
-        'vauchi-core = { path = "../core/vauchi-core" }' \
-        "$(cat "$root/linux-app/Cargo.toml")"
-    assert_contains "linux-app patches vauchi-app" \
-        'vauchi-app = { path = "../core/vauchi-app" }' \
-        "$(cat "$root/linux-app/Cargo.toml")"
-    assert_not_contains "linux-app does not patch the removed Core hardware crate" \
-        'vauchi-hardware = { path = "../core/vauchi-hardware" }' \
-        "$(cat "$root/linux-app/Cargo.toml")"
-    assert_not_contains "contract-only GTK receives no Core overrides (#1029)" \
-        '# >>> setup-path-overrides BEGIN' \
-        "$(cat "$root/linux-gtk/Cargo.toml")"
-    # web-demo pins its core deps to an exact released version, which a
-    # [patch] can never satisfy — cargo would discard the block and warn
-    # "patch was not used in the crate graph" on every build. Guards
-    # against re-adding it to CONSUMERS.
-    assert_not_contains "web-demo/wasm is NOT patched (exact version pin)" \
-        "# >>> setup-path-overrides BEGIN" \
-        "$(cat "$root/web-demo/wasm/Cargo.toml")"
-    assert_contains "e2e patches vauchi-relay" \
-        'vauchi-relay = { path = "../relay" }' "$(cat "$root/e2e/Cargo.toml")"
+    local config
+    config=$(root_config "$root")
+    assert_contains "root config has BEGIN fence" "$BEGIN_FENCE" "$config"
+    assert_contains "root config has END fence" "$END_FENCE" "$config"
+    assert_contains "root config patches the core source" \
+        "[patch.'https://gitlab.com/vauchi/core.git']" "$config"
+    assert_contains "root config patches vauchi-core from the workspace root" \
+        'vauchi-core = { path = "core/vauchi-core" }' "$config"
+    assert_contains "root config patches vauchi-app" \
+        'vauchi-app = { path = "core/vauchi-app" }' "$config"
     # e2e decodes signed OHTTP records with vauchi-protocol directly (#288);
     # unpatched, it would be a second copy beside core's local one.
-    assert_contains "e2e patches vauchi-protocol" \
-        'vauchi-protocol = { path = "../core/vauchi-protocol" }' "$(cat "$root/e2e/Cargo.toml")"
-    assert_contains "relay patches only vauchi-protocol" \
-        'vauchi-protocol = { path = "../core/vauchi-protocol" }' \
-        "$(cat "$root/relay/Cargo.toml")"
-    assert_not_contains "relay does NOT patch vauchi-core" \
-        'vauchi-core = { path' "$(cat "$root/relay/Cargo.toml")"
+    assert_contains "root config patches vauchi-protocol" \
+        'vauchi-protocol = { path = "core/vauchi-protocol" }' "$config"
+    assert_contains "root config patches the relay source" \
+        "[patch.'https://gitlab.com/vauchi/relay.git']" "$config"
+    assert_contains "root config patches vauchi-relay" \
+        'vauchi-relay = { path = "relay" }' "$config"
+    assert_not_contains "the removed Core hardware crate is not patched" \
+        'vauchi-hardware' "$config"
+    local d
+    for d in $MANIFESTS; do
+        assert_not_contains "$d/Cargo.toml carries no fence" "$BEGIN_FENCE" \
+            "$(cat "$root/$d/Cargo.toml")"
+    done
 }
 
-# ── 1b. Renamed cli-display / tui-display get the fence too (private#1233) ──
-# A checkout that has followed the rename holds only the new directories;
-# one that has not keeps the old ones (test_apply_writes_fence above).
-test_apply_patches_renamed_consumers() {
+# ── 1b. A workspace without the relay gets no relay patch ─────────────
+# A patch whose path does not exist makes every cargo call fail.
+test_apply_omits_the_relay_patch_without_a_relay() {
     local root
     root="$(mktemp -d)"
     trap 'rm -rf "$root"' RETURN
@@ -140,22 +136,13 @@ test_apply_patches_renamed_consumers() {
     rc=$?
     set -e
 
-    assert_exit "renamed apply exit 0" 0 "$rc"
-    for d in cli-display tui-display; do
-        assert_contains "$d has BEGIN fence" "# >>> setup-path-overrides BEGIN" \
-            "$(cat "$root/$d/Cargo.toml")"
-        assert_contains "$d patches vauchi-app to ../core" \
-            'vauchi-app = { path = "../core/vauchi-app" }' "$(cat "$root/$d/Cargo.toml")"
-    done
-
-    (cd "$root" && bash ./path-overrides.sh clean >/dev/null 2>&1)
-    for d in cli-display tui-display; do
-        assert_not_contains "$d fence removed by clean" "# >>> setup-path-overrides BEGIN" \
-            "$(cat "$root/$d/Cargo.toml")"
-    done
+    assert_exit "apply without a relay exit 0" 0 "$rc"
+    assert_contains "core is patched" 'vauchi-app = { path = "core/vauchi-app" }' \
+        "$(root_config "$root")"
+    assert_not_contains "no relay patch without relay/" 'vauchi-relay' "$(root_config "$root")"
 }
 
-# ── 2. Apply is idempotent — re-running doesn't duplicate the block ──
+# ── 2. Apply is idempotent — re-running doesn't duplicate the region ──
 test_apply_idempotent() {
     local root
     root="$(mktemp -d)"
@@ -166,12 +153,40 @@ test_apply_idempotent() {
     (cd "$root" && bash ./path-overrides.sh apply >/dev/null 2>&1)
 
     local count
-    count=$(grep -c "# >>> setup-path-overrides BEGIN" "$root/cli/Cargo.toml")
+    count=$(grep -c "$BEGIN_FENCE" "$root/.cargo/config.toml")
     assert_exit "exactly one fence after double-apply" 1 "$count"
 }
 
-# ── 3. Clean removes the fenced block ─────────────────────────────────
-test_clean_removes_fence() {
+# ── 2b. Apply moves a block the old tool left in a manifest ───────────
+# Workspaces set up before the move carry the fence in each consumer's
+# Cargo.toml; left there it would shadow the root config and stay a
+# do-not-commit hazard.
+test_apply_migrates_manifest_blocks() {
+    local root
+    root="$(mktemp -d)"
+    trap 'rm -rf "$root"' RETURN
+    mk_workspace "$root"
+    cp "$root/cli/Cargo.toml" "$root/cli.before"
+    printf '\n%s\n%s\n%s\n%s\n' "$BEGIN_FENCE — DO NOT COMMIT" \
+        "[patch.'https://gitlab.com/vauchi/core.git']" \
+        'vauchi-core = { path = "../core/vauchi-core" }' \
+        "$END_FENCE" >> "$root/cli/Cargo.toml"
+
+    (cd "$root" && bash ./path-overrides.sh apply >/dev/null 2>&1)
+
+    if cmp -s "$root/cli.before" "$root/cli/Cargo.toml"; then
+        printf '  PASS the old manifest block is gone, byte for byte\n'
+        pass=$((pass + 1))
+    else
+        printf '  FAIL apply left the manifest changed\n' >&2
+        fail=$((fail + 1))
+    fi
+    assert_contains "and the root config carries the patch" "$BEGIN_FENCE" \
+        "$(root_config "$root")"
+}
+
+# ── 3. Clean removes the region, and the file when nothing else is in it ─
+test_clean_removes_root_config() {
     local root
     root="$(mktemp -d)"
     trap 'rm -rf "$root"' RETURN
@@ -184,11 +199,34 @@ test_clean_removes_fence() {
     set -e
 
     assert_exit "clean exit 0" 0 "$rc"
-    for d in cli tui linux-app relay e2e; do
-        assert_not_contains "$d fence stripped" \
-            "# >>> setup-path-overrides BEGIN" \
-            "$(cat "$root/$d/Cargo.toml")"
-    done
+    assert_exit "the generated config file is gone" 1 \
+        "$([ -e "$root/.cargo/config.toml" ] && echo 0 || echo 1)"
+    assert_exit "and its empty directory with it" 1 \
+        "$([ -e "$root/.cargo" ] && echo 0 || echo 1)"
+}
+
+# ── 3b. Other settings in the root config survive apply and clean ─────
+test_root_config_keeps_other_settings() {
+    local root
+    root="$(mktemp -d)"
+    trap 'rm -rf "$root"' RETURN
+    mk_workspace "$root"
+    mkdir -p "$root/.cargo"
+    printf '%s\n' '[build]' 'rustflags = ["-D", "warnings"]' > "$root/.cargo/config.toml"
+    cp "$root/.cargo/config.toml" "$root/config.before"
+
+    (cd "$root" && bash ./path-overrides.sh apply >/dev/null 2>&1)
+    assert_contains "apply keeps the other settings" 'rustflags' "$(root_config "$root")"
+    assert_contains "apply adds the region" "$BEGIN_FENCE" "$(root_config "$root")"
+
+    (cd "$root" && bash ./path-overrides.sh clean >/dev/null 2>&1)
+    if cmp -s "$root/config.before" "$root/.cargo/config.toml"; then
+        printf '  PASS apply→clean leaves the other settings byte for byte\n'
+        pass=$((pass + 1))
+    else
+        printf '  FAIL apply→clean changed the root config\n' >&2
+        fail=$((fail + 1))
+    fi
 }
 
 # ── 4. Clean preserves user-authored Cargo.toml content ───────────────
@@ -347,7 +385,7 @@ test_clean_restore_lock() {
     git -C "$repo" add Cargo.toml Cargo.lock
     git -C "$repo" -c user.email=t@t -c user.name=t commit -qm init
 
-    # Simulate apply: fence in Cargo.toml + rewritten Cargo.lock.
+    # Simulate apply: the region in the root config + rewritten Cargo.lock.
     (cd "$root" && bash ./path-overrides.sh apply >/dev/null 2>&1)
     printf 'rewritten-by-apply\n' > "$repo/Cargo.lock"
 
@@ -361,8 +399,8 @@ test_clean_restore_lock() {
     (cd "$root" && bash ./path-overrides.sh clean --restore-lock >/dev/null 2>&1)
     assert_contains "clean --restore-lock reverts Cargo.lock" \
         'committed-lock' "$(cat "$repo/Cargo.lock")"
-    assert_not_contains "clean --restore-lock still strips fence" \
-        "# >>> setup-path-overrides BEGIN" "$(cat "$repo/Cargo.toml")"
+    assert_not_contains "clean --restore-lock still removes the region" \
+        "$BEGIN_FENCE" "$(root_config "$root")"
 }
 
 # ── 11. apply→clean restores Cargo.toml byte for byte ────────────────
@@ -400,10 +438,12 @@ test_clean_round_trip_is_byte_exact() {
 # ── Run all ───────────────────────────────────────────────────────────
 
 echo "── path-overrides.sh tests ──"
-test_apply_writes_fence
-test_apply_patches_renamed_consumers
+test_apply_writes_root_config
+test_apply_omits_the_relay_patch_without_a_relay
 test_apply_idempotent
-test_clean_removes_fence
+test_apply_migrates_manifest_blocks
+test_clean_removes_root_config
+test_root_config_keeps_other_settings
 test_clean_preserves_user_content
 test_clean_idempotent
 test_apply_removes_legacy_config
