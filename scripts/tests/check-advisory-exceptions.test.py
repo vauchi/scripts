@@ -211,11 +211,33 @@ def test_an_expired_or_incomplete_entry_stops_suppressing_cargo_audit():
     ]
 
 
-def test_bare_legacy_ids_stay_ignored_until_their_repository_migrates():
+def test_a_bare_id_no_longer_suppresses_cargo_audit():
     assert flags_for(deny_toml('"RUSTSEC-2026-0543"')) == (
-        ["--ignore", "RUSTSEC-2026-0543"],
         [],
+        ["NOT IGNORED: RUSTSEC-2026-0543: write it as { id, reason } with the exception metadata"],
     )
+
+
+def test_no_flags_while_cargo_audit_toml_ignores_anything():
+    # cargo-audit reads .cargo/audit.toml by itself, so a non-empty one is a
+    # second list even where no check job runs.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        path = root / "deny.toml"
+        path.write_text(deny_toml(entry("RUSTSEC-2026-0543", WARNING_REASON)), "utf-8")
+        (root / ".cargo").mkdir()
+        legacy = root / ".cargo" / "audit.toml"
+        legacy.write_text('[advisories]\nignore = ["RUSTSEC-2026-0044"]\n', "utf-8")
+        try:
+            CHECK.audit_flags(path, TODAY)
+        except ValueError as error:
+            assert str(error) == (
+                ".cargo/audit.toml still ignores RUSTSEC-2026-0044; move it into deny.toml"
+            )
+        else:
+            raise AssertionError("flags were printed beside a non-empty .cargo/audit.toml")
+        legacy.write_text("[advisories]\nignore = []\n", "utf-8")
+        assert CHECK.audit_flags(path, TODAY) == (["--ignore", "RUSTSEC-2026-0543"], [])
 
 
 def test_an_id_that_could_become_a_cargo_audit_option_is_refused():

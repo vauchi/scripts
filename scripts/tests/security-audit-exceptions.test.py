@@ -4,10 +4,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """Contract tests for .security-audit in ci-templates/security.yml: cargo-audit
-takes the ignores in deny.toml as well as the legacy AUDIT_IGNORES, so a
-repository can move its exceptions into deny.toml without turning red, and
-the RC-tag audit inherits the same list (ADR-086 amendment 2026-11-29,
-vauchi/private#1277).
+takes its ignores from deny.toml alone. A set AUDIT_IGNORES or a non-empty
+.cargo/audit.toml, the lists every repository has moved out of, fails before
+cargo-audit runs, and the RC-tag audit inherits the same script (ADR-086
+amendment 2026-11-29, vauchi/private#1277).
 
 The template's real script runs under bash with a stub cargo that records its
 arguments; only the network fetch is replaced, by a copy of the local checker
@@ -83,7 +83,7 @@ def audit_script() -> str:
 
 
 def run_audit(deny_toml: str | None, audit_ignores: str | None,
-              python: str | None = "real"):
+              python: str | None = "real", audit_toml: str | None = None):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         work = root / "repo"
@@ -104,6 +104,9 @@ def run_audit(deny_toml: str | None, audit_ignores: str | None,
             (bin_dir / "python3").chmod(0o755)
         if deny_toml is not None:
             (work / "deny.toml").write_text(deny_toml, encoding="utf-8")
+        if audit_toml is not None:
+            (work / ".cargo").mkdir()
+            (work / ".cargo" / "audit.toml").write_text(audit_toml, encoding="utf-8")
         script = root / "audit.sh"
         script.write_text(audit_script(), encoding="utf-8")
         env = {"PATH": str(bin_dir), "CARGO_ARGS_FILE": str(args_file)}
@@ -116,18 +119,38 @@ def run_audit(deny_toml: str | None, audit_ignores: str | None,
         return result, cargo_args
 
 
-def test_cargo_audit_gets_deny_toml_and_legacy_ignores():
-    result, cargo_args = run_audit(DENY_TOML, "--ignore RUSTSEC-2026-0192")
+def test_cargo_audit_gets_the_deny_toml_ignores():
+    result, cargo_args = run_audit(DENY_TOML, None)
     assert result.returncode == 0, result.stderr
     assert cargo_args == [
         "audit", "--deny", "warnings",
-        "--ignore", "RUSTSEC-2026-0192",
         "--ignore", "RUSTSEC-2026-0543",
         "--ignore", "RUSTSEC-2024-0436",
     ]
 
 
-def test_without_deny_toml_only_the_legacy_ignores_apply():
+def test_a_set_audit_ignores_fails_before_cargo_audit_runs():
+    for audit_ignores in ("--ignore RUSTSEC-2026-0192", " "):
+        result, cargo_args = run_audit(DENY_TOML, audit_ignores)
+        assert result.returncode != 0
+        assert "AUDIT_IGNORES is set; move its IDs into deny.toml" in result.stderr
+        assert cargo_args is None
+    result, cargo_args = run_audit(DENY_TOML, "")
+    assert result.returncode == 0, result.stderr
+
+
+def test_a_non_empty_cargo_audit_toml_fails_before_cargo_audit_runs():
+    result, cargo_args = run_audit(
+        DENY_TOML, None, audit_toml='[advisories]\nignore = ["RUSTSEC-2026-0044"]\n'
+    )
+    assert result.returncode != 0
+    assert ".cargo/audit.toml still ignores RUSTSEC-2026-0044" in result.stderr
+    assert cargo_args is None
+    result, cargo_args = run_audit(DENY_TOML, None, audit_toml="[advisories]\nignore = []\n")
+    assert result.returncode == 0, result.stderr
+
+
+def test_without_deny_toml_nothing_is_ignored():
     result, cargo_args = run_audit(None, None)
     assert result.returncode == 0, result.stderr
     assert cargo_args == ["audit", "--deny", "warnings"]
