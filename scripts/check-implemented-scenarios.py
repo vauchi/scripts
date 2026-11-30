@@ -40,7 +40,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lib.scenario_checks import annotation_has_test, check_empty_steps
+from lib.scenario_checks import annotation_has_test, check_empty_steps, rust_code
 
 SOURCE_SUFFIXES = {
     ".rs", ".swift", ".kt", ".kts", ".cs", ".ts", ".tsx", ".js", ".mjs",
@@ -110,6 +110,8 @@ def annotated_scenarios(repos: list[Path], live_implemented=None, orphans=None) 
                 if "@scenario:" not in text:
                     continue
                 lines = text.splitlines()
+                code_lines = (rust_code(text).splitlines()
+                              if live_implemented is not None and path.suffix == ".rs" else lines)
                 for index, line in enumerate(lines):
                     match = ANNOTATION.search(line)
                     if match:
@@ -117,7 +119,7 @@ def annotated_scenarios(repos: list[Path], live_implemented=None, orphans=None) 
                         if parsed:
                             found.add(parsed)
                             if (live_implemented is not None and parsed in live_implemented
-                                    and not annotation_has_test(lines, index, path.suffix)):
+                                    and not annotation_has_test(code_lines, index, path.suffix)):
                                 orphans.append(f"{path}:{index + 1}: {live_implemented[parsed]}")
     return found
 

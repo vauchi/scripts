@@ -12,6 +12,8 @@ from pathlib import Path
 
 
 COMMENT_LINE = re.compile(r"^\s*(?://|#(?!\[)|/\*|\*|\*/)")
+RAW_STRING = re.compile(r'r(\#*)"')
+CHAR_LITERAL = re.compile(r"'(?:\\[^\n]|[^'\\\n])'")
 STEP_FUNCTION = re.compile(
     r"#\[(?:given|when|then)\b[^]]*\]\s*"
     r"(?:#\[[^]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?"
@@ -43,9 +45,9 @@ def rust_code(source: str) -> str:
                     end += 1
             if depth:
                 raise ValueError("unterminated Rust block comment")
-        elif raw := re.match(r'r(\#*)"', source[index:]):
+        elif raw := RAW_STRING.match(source, index):
             close = '"' + raw.group(1)
-            stop = source.find(close, index + raw.end())
+            stop = source.find(close, raw.end())
             if stop == -1:
                 raise ValueError("unterminated Rust raw string")
             end, literal = stop + len(close), True
@@ -61,8 +63,8 @@ def rust_code(source: str) -> str:
                     end += 1
             else:
                 raise ValueError("unterminated Rust string")
-        elif char := re.match(r"'(?:\\[^\n]|[^'\\\n])'", source[index:]):
-            end, literal = index + char.end(), True
+        elif char := CHAR_LITERAL.match(source, index):
+            end, literal = char.end(), True
         if end > index:
             masked = re.sub(r"[^\n]", " ", source[index:end])
             out.append("S" + masked[1:] if literal else masked)
@@ -75,8 +77,6 @@ def rust_code(source: str) -> str:
 
 def annotation_has_test(lines: list[str], index: int, suffix: str) -> bool:
     """Resolve only the adjacent declaration, never a later unrelated test."""
-    if suffix == ".rs":
-        lines = rust_code("\n".join(lines)).splitlines()
     before = index
     while before and (not lines[before - 1].strip()
                       or COMMENT_LINE.match(lines[before - 1])
