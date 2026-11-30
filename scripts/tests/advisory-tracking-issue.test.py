@@ -18,6 +18,7 @@ import importlib.util
 import io
 import json
 import urllib.error
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -49,9 +50,19 @@ class FakeGitLab:
             "description": description,
             "state": "opened",
             "created_at": created_at,
+            "labels": ["type::chore", "priority::medium"],
         }
         self.issues.append(issue)
         return issue
+
+    def issue_notes(self, project, iid):
+        assert project == PROJECT
+        return [{"body": body, "system": False} for body in self.notes.get(iid, [])]
+
+    def update_labels(self, project, iid, add, remove):
+        assert project == PROJECT
+        issue = next(i for i in self.issues if i["iid"] == iid)
+        issue["labels"] = [label for label in issue["labels"] if label not in remove] + add
 
     def open_issues(self, project, search):
         assert project == PROJECT
@@ -118,6 +129,7 @@ def test_a_first_finding_opens_exactly_one_issue():
     assert issue["title"] == "RUSTSEC-2026-0620 in vauchi/cli-display"
     assert PIPELINE in issue["description"]
     assert "type::chore" in issue["labels"]
+    assert "start it with `Triage:`" in issue["description"]
 
 
 def test_a_second_failing_run_comments_instead_of_opening_another():
@@ -183,6 +195,56 @@ def test_a_search_hit_without_the_exact_key_is_not_the_issue():
                 "<!-- advisory-key: RUSTSEC-2026-0620 vauchi/cli-display-legacy -->")
     assert report(gitlab) == "created"
     assert len(gitlab.open_for("RUSTSEC-2026-0620")) == 1
+
+
+NOW = datetime(2026, 12, 2, 9, 0, tzinfo=timezone.utc)
+ESCALATION = (
+    "@owner-handle no `Triage:` comment one day after this finding opened "
+    "(ADR-086 item 4); priority raised to high."
+)
+
+
+def open_issue(gitlab, created_at):
+    marker = TRACK.issue_key("RUSTSEC-2026-0620", REPOSITORY)
+    return gitlab.seed("RUSTSEC-2026-0620 in vauchi/cli-display", f"<!-- {marker} -->",
+                       created_at=created_at)
+
+
+def escalating_report(gitlab):
+    return TRACK.report_finding(gitlab, PROJECT, "RUSTSEC-2026-0620", REPOSITORY, PIPELINE,
+                                escalate_to="owner-handle", now=NOW)
+
+
+def test_an_untriaged_finding_older_than_a_day_is_escalated_once():
+    gitlab = FakeGitLab()
+    issue = open_issue(gitlab, "2026-12-01T08:00:00Z")
+    assert escalating_report(gitlab) == "escalated"
+    assert issue["labels"] == ["type::chore", "priority::high"]
+    assert gitlab.notes[issue["iid"]] == [f"Still failing: {PIPELINE}", ESCALATION]
+    assert escalating_report(gitlab) == "commented"
+    assert gitlab.notes[issue["iid"]][2:] == [f"Still failing: {PIPELINE}"]
+
+
+def test_a_finding_younger_than_a_day_is_not_escalated():
+    gitlab = FakeGitLab()
+    issue = open_issue(gitlab, "2026-12-01T09:30:00Z")
+    assert escalating_report(gitlab) == "commented"
+    assert issue["labels"] == ["type::chore", "priority::medium"]
+
+
+def test_a_triage_comment_stops_escalation():
+    gitlab = FakeGitLab()
+    issue = open_issue(gitlab, "2026-12-01T08:00:00Z")
+    gitlab.comment(PROJECT, issue["iid"], "Triage: unreachable, nightly-only backend")
+    assert escalating_report(gitlab) == "commented"
+    assert issue["labels"] == ["type::chore", "priority::medium"]
+
+
+def test_a_comment_that_is_not_a_triage_does_not_stop_escalation():
+    gitlab = FakeGitLab()
+    issue = open_issue(gitlab, "2026-12-01T08:00:00Z")
+    gitlab.comment(PROJECT, issue["iid"], "Looking at this tomorrow")
+    assert escalating_report(gitlab) == "escalated"
 
 
 def test_an_api_error_names_its_status():
