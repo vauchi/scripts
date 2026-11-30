@@ -87,6 +87,8 @@ is_linux_qt_infrastructure_string() {
         yyyy*|*yyyy*|*MM-dd*|*hh:mm*) return 0 ;;
         # CSS font-family templates that get truncated by the line matcher
         font-family*|*\\) return 0 ;;
+        # URL schemes and URLs the shell compares links against
+        *"://"*) return 0 ;;
     esac
     # Object-name identifiers: lowercase letters/digits/underscores/hyphens,
     # no spaces. Qt test/a11y handles commonly use either separator.
