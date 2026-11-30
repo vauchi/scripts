@@ -37,15 +37,18 @@ include:
   script:
     - |
       set -euo pipefail
+      # The runner keeps CARGO_HOME inside the build directory, so .cargo/ and
+      # .cargo-*/ hold the deny.toml files of downloaded crates, which are not
+      # this repository's exceptions (vauchi/private#1427).
       if [ -n "${AUDIT_IGNORES:-}" ]; then
         echo "ERROR: AUDIT_IGNORES is set; move its IDs into deny.toml and remove it (vauchi/private#1277)" >&2
         exit 1
       fi
-      if [ -z "$(find . -name deny.toml -not -path './target/*' -not -path './.advisory-exceptions/*' -print -quit)" ]; then
+      if [ -z "$(find . -name deny.toml -not -path './target/*' -not -path './.advisory-exceptions/*' -not -path './.cargo/*' -not -path './.cargo-*/*' -print -quit)" ]; then
         echo "ERROR: no deny.toml in this repository" >&2
         exit 1
       fi
-      find . -name deny.toml -not -path './target/*' -not -path './.advisory-exceptions/*' \
+      find . -name deny.toml -not -path './target/*' -not -path './.advisory-exceptions/*' -not -path './.cargo/*' -not -path './.cargo-*/*' \
         -exec python3 .advisory-exceptions/check-advisory-exceptions.py check {} +
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
