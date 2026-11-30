@@ -198,7 +198,7 @@ bool isVauchiLink(const QString& link) {
 }
 void explain(QLabel* label) {
     // Counted: copy.
-    label->setText("Open the link on your phone");
+    label->setText("Open https://vauchi.app on your phone");
 }
 CPP
     out=$("$SCRIPT" "$root")

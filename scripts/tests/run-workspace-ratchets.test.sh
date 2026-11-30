@@ -76,6 +76,9 @@ bash "$RUNNER" "$scratch/absent.txt" >/dev/null 2>&1
 check "a list that cannot be read is an error" "$?" "2"
 
 LIST="$DIR/workspace-ratchets.txt"
+composition="python3 scripts/scripts/check-composition-architecture.py --root . --baseline scripts/composition-architecture-baseline.json"
+check "the blocking composition check runs through Python" \
+    "$(grep -Fxc "blocking|composition-architecture|$composition" "$LIST")" "1"
 check "the list in use names nine checks" \
     "$(grep -cE '^(blocking|known-red)\|' "$LIST")" "9"
 check "every check in it has a name and a command" \
