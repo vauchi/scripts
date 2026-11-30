@@ -170,3 +170,50 @@ vauchi/tui-display"
     fi
     echo "PASS ($shell): cli and tui resolve to vauchi/cli-display and vauchi/tui-display"
 done
+
+
+# Android renamed project compatibility (private#1234).
+for registry_name in android android-app; do
+    for checkout_name in android android-app; do
+        rm -rf "$workspace/android" "$workspace/android-app"
+        mkdir -p "$workspace/$checkout_name/.git" "$workspace/$checkout_name/app"
+        for shell in bash zsh; do
+            command -v "$shell" >/dev/null 2>&1 || continue
+            out="$("$shell" -c '
+                cd "$1"
+                source "$1/scripts/scripts/resolve-repo.sh"
+                REPO_REGISTRY=("${2}:${2}:gradle")
+                REPOS_BUILD="$2"
+                REPOS_TEST="$2"
+                resolve_gitlab_project android
+                resolve_gitlab_project android-app
+                gitlab_repo_dir android
+                gitlab_repo_dir android-app
+                repo_dir android
+                repo_dir android-app
+                repo_toolchain android
+                resolve_repo android build
+                resolve_repo android-app test
+                cd "$1/$3/app"
+                resolve_repo "" build
+            ' _ "$workspace" "$registry_name" "$checkout_name")"
+            expected="vauchi/android-app
+vauchi/android-app
+$workspace/$checkout_name
+$workspace/$checkout_name
+$workspace/$checkout_name
+$workspace/$checkout_name
+gradle
+$registry_name
+$registry_name
+$registry_name"
+            if [[ "$out" != "$expected" ]]; then
+                printf 'FAIL (%s): Android registry=%s checkout=%s\n%s\n' \
+                    "$shell" "$registry_name" "$checkout_name" "$out"
+                exit 1
+            fi
+            printf 'PASS (%s): Android registry=%s checkout=%s\n' \
+                "$shell" "$registry_name" "$checkout_name"
+        done
+    done
+done

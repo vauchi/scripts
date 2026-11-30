@@ -82,7 +82,7 @@ if [[ ${#REPO_REGISTRY[@]} -eq 0 ]]; then
         "tui-display:tui-display:rust"
         "e2e:e2e:rust"
         "features:features:gherkin"
-        "android:android:gradle"
+        "android-app:android-app:gradle"
         "ios:ios:xcode"
         "docs:docs:mdbook"
         "spec:spec:mdbook"
@@ -133,27 +133,41 @@ REPOS_FIX="$(_registry_ops fix)"
 REPOS_COVERAGE="$(_registry_ops coverage)"
 REPOS_BENCH="$(_registry_ops bench)"
 if [[ -z "$REPOS_BUILD" ]]; then
-    REPOS_BUILD="core relay ohttp-relay cli-display tui-display e2e android ios docs spec macos windows-app gtk-display qt-display web-demo linux-app linux-hw apple-hw apple-display android-hw android-display windows-hw windows-display contract"
-    REPOS_TEST="core relay ohttp-relay cli-display tui-display e2e android ios docs macos windows-app gtk-display qt-display web-demo linux-app linux-hw apple-hw apple-display android-hw android-display windows-hw windows-display contract"
+    REPOS_BUILD="core relay ohttp-relay cli-display tui-display e2e android-app ios docs spec macos windows-app gtk-display qt-display web-demo linux-app linux-hw apple-hw apple-display android-hw android-display windows-hw windows-display contract"
+    REPOS_TEST="core relay ohttp-relay cli-display tui-display e2e android-app ios docs macos windows-app gtk-display qt-display web-demo linux-app linux-hw apple-hw apple-display android-hw android-display windows-hw windows-display contract"
     REPOS_FMT="core relay ohttp-relay cli-display tui-display e2e ios gtk-display linux-app linux-hw apple-hw apple-display contract"
-    REPOS_LINT="scripts core relay ohttp-relay cli-display tui-display e2e features android ios docs spec locales themes macos gtk-display linux-app linux-hw apple-hw apple-display android-hw android-display contract"
+    REPOS_LINT="scripts core relay ohttp-relay cli-display tui-display e2e features android-app ios docs spec locales themes macos gtk-display linux-app linux-hw apple-hw apple-display android-hw android-display contract"
     REPOS_FIX="core relay ohttp-relay cli-display tui-display e2e ios gtk-display linux-app linux-hw contract"
-    REPOS_COVERAGE="core relay ohttp-relay cli-display tui-display e2e android ios gtk-display linux-app linux-hw contract"
+    REPOS_COVERAGE="core relay ohttp-relay cli-display tui-display e2e android-app ios gtk-display linux-app linux-hw contract"
     REPOS_BENCH="core relay"
 fi
 
 # ── Functions ───────────────────────────────────────────────────────
 
+_workspace_repo_name() {
+    local name="$1" entry candidate
+    case "$name" in
+        android|android-app)
+            for candidate in android-app android; do
+                for entry in "${REPO_REGISTRY[@]}"; do
+                    if [[ "${entry%%:*}" == "$candidate" ]]; then
+                        echo "$candidate"
+                        return 0
+                    fi
+                done
+            done
+            ;;
+    esac
+    echo "$name"
+}
+
 # Get the directory for a repo name (absolute path)
 repo_dir() {
-    local name="${1:?repo_dir requires a repo name argument}"
-    for entry in "${REPO_REGISTRY[@]}"; do
-        IFS=: read -r n d t <<< "$entry"
-        if [[ "$n" == "$name" ]]; then
-            echo "$WORKSPACE_ROOT/$d"
-            return 0
-        fi
-    done
+    local name="${1:?repo_dir requires a repo name argument}" directory
+    if directory=$(_registry_dir "$name"); then
+        echo "$WORKSPACE_ROOT/$directory"
+        return 0
+    fi
     echo "ERROR: unknown repo '$name'" >&2
     return 1
 }
@@ -175,6 +189,7 @@ repos_by_toolchain() {
 # Get the toolchain for a repo name
 repo_toolchain() {
     local name="${1:?repo_toolchain requires a repo name argument}"
+    name=$(_workspace_repo_name "$name")
     for entry in "${REPO_REGISTRY[@]}"; do
         IFS=: read -r n d t <<< "$entry"
         if [[ "$n" == "$name" ]]; then
@@ -218,7 +233,8 @@ _detect_repo_from_pwd() {
     # Check if we're inside a known repo directory
     for entry in "${REPO_REGISTRY[@]}"; do
         IFS=: read -r n d t <<< "$entry"
-        local full="$WORKSPACE_ROOT/$d"
+        local full
+        full=$(repo_dir "$n") || continue
         if [[ "$cwd" == "$full" || "$cwd" == "$full"/* ]]; then
             echo "$n"
             return 0
@@ -277,6 +293,7 @@ resolve_repo() {
 
     # Explicit repo name
     if [[ -n "$arg" ]]; then
+        arg=$(_workspace_repo_name "$arg")
         # Validate it's in the allowed list
         if echo " $allowed " | grep -q " $arg "; then
             echo "$arg"
@@ -333,6 +350,8 @@ _dir_to_gitlab_name() {
             echo "gtk-display" ;;
         linux-qt)
             echo "qt-display" ;;
+        android)
+            echo "android-app" ;;
         # windows was renamed to windows-app on 2026-11-22 (private#1234).
         windows)
             echo "windows-app" ;;
@@ -348,11 +367,22 @@ _dir_to_gitlab_name() {
 
 # The directory the registry gives a repo name, relative to WORKSPACE_ROOT.
 _registry_dir() {
-    local entry rest
+    local entry rest name directory alternative
+    name=$(_workspace_repo_name "$1")
     for entry in "${REPO_REGISTRY[@]}"; do
-        [[ "${entry%%:*}" == "$1" ]] || continue
+        [[ "${entry%%:*}" == "$name" ]] || continue
         rest=${entry#*:}
-        echo "${rest%%:*}"
+        directory=${rest%%:*}
+        case "$name:$directory" in
+            android:android) alternative=android-app ;;
+            android-app:android-app) alternative=android ;;
+            *) alternative="" ;;
+        esac
+        if [[ -n "$alternative" && ! -e "$WORKSPACE_ROOT/$directory/.git" \
+            && -e "$WORKSPACE_ROOT/$alternative/.git" ]]; then
+            directory=$alternative
+        fi
+        echo "$directory"
         return 0
     done
     return 1
