@@ -82,10 +82,12 @@ check_core() {
 }
 
 check_android() {
-    [ -d "$ROOT/android" ] || return 0
-    model='android/app/src/main/kotlin/app/vauchi/ui/coreui/Models.kt'
-    vm='android/app/src/main/kotlin/app/vauchi/ui/coreui/CoreAppViewModel.kt'
-    renderer='android/app/src/main/kotlin/app/vauchi/ui/coreui/ScreenRenderer.kt'
+    local android_dir=android-app
+    [ -d "$ROOT/$android_dir" ] || android_dir=android
+    [ -d "$ROOT/$android_dir" ] || return 0
+    model="$android_dir/app/src/main/kotlin/app/vauchi/ui/coreui/Models.kt"
+    vm="$android_dir/app/src/main/kotlin/app/vauchi/ui/coreui/CoreAppViewModel.kt"
+    renderer="$android_dir/app/src/main/kotlin/app/vauchi/ui/coreui/ScreenRenderer.kt"
     for file in "$model" "$vm" "$renderer"; do require_file "$file" || return 0; done
     require_tokens "$model" 'ShowToast undo label wire parsing' \
         'val undoLabel: String?' 'obj["undo_label"]' 'JsonPrimitive(value.undoLabel)'

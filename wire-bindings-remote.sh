@@ -39,7 +39,7 @@ while [[ $# -gt 0 ]]; do
             echo "Revert to published (remote) UniFFI bindings."
             exit 0
             ;;
-        *) echo -e "${RED}Unknown option: $1${NC}"; exit 1 ;;
+        *) printf '%b\n' "${RED}Unknown option: $1${NC}"; exit 1 ;;
     esac
 done
 
@@ -54,59 +54,64 @@ unwire_ios() {
     local ios_dir="$WORKSPACE_ROOT/ios"
     local spm_dir="$WORKSPACE_ROOT/vauchi-platform-swift"
 
-    echo -e "${BLUE}=== Restoring iOS remote bindings ===${NC}"
+    printf '%b\n' "${BLUE}=== Restoring iOS remote bindings ===${NC}"
 
     # 1. Remove the workspace (project builds use .xcodeproj directly)
     if [[ -d "$ios_dir/Vauchi.xcworkspace" ]]; then
         rm -rf "$ios_dir/Vauchi.xcworkspace"
-        echo -e "  ${GREEN}Removed Vauchi.xcworkspace${NC}"
+        printf '%b\n' "  ${GREEN}Removed Vauchi.xcworkspace${NC}"
     fi
 
     # 2. Restore Swift bindings from git (Package.swift is no longer mutated
     #    by wire-bindings-local.sh — env var alone toggles binaryTarget mode).
     if [[ -d "$spm_dir" ]]; then
         cd "$spm_dir" && git checkout -- Sources/VauchiPlatform/vauchi_platform.swift 2>/dev/null || true
-        echo -e "  ${GREEN}Swift bindings restored from git${NC}"
+        printf '%b\n' "  ${GREEN}Swift bindings restored from git${NC}"
     fi
 
-    echo -e "${GREEN}iOS restored to remote bindings.${NC}"
+    printf '%b\n' "${GREEN}iOS restored to remote bindings.${NC}"
     echo ""
     echo "Build with:"
-    echo -e "  ${YELLOW}unset VAUCHI_PLATFORM_USE_LOCAL_XCFRAMEWORK${NC}  # if previously set"
+    printf '%b\n' "  ${YELLOW}unset VAUCHI_PLATFORM_USE_LOCAL_XCFRAMEWORK${NC}  # if previously set"
     echo "  xcodebuild -project Vauchi.xcodeproj -scheme Vauchi ..."
 }
 
 # ── Android ──────────────────────────────────────────────────────────
 
 unwire_android() {
-    local android_dir="$WORKSPACE_ROOT/android"
-    local gradle="$android_dir/app/build.gradle.kts"
+    local android_dir
+    if [[ "${ANDROID_DIR+x}" == x ]]; then
+        : "${ANDROID_DIR:?ANDROID_DIR must not be empty}"
+        android_dir="$ANDROID_DIR"
+    else
+        android_dir=$(cd "$WORKSPACE_ROOT" && source "$SCRIPT_DIR/scripts/resolve-repo.sh" && repo_dir android-app)
+    fi
 
-    echo -e "${BLUE}=== Restoring Android remote bindings ===${NC}"
+    printf '%b\n' "${BLUE}=== Restoring Android remote bindings ===${NC}"
 
     # Just build normally without -PlocalBindings flag.
     # The conditional in build.gradle.kts handles both modes — no revert needed.
-    echo -e "  ${GREEN}No changes needed — build without -PlocalBindings flag${NC}"
+    printf '%b\n' "  ${GREEN}No changes needed — build without -PlocalBindings flag${NC}"
     echo ""
     echo "Build with:"
-    echo "  cd android && ./gradlew assembleDebug"
+    echo "  cd \"$android_dir\" && ./gradlew assembleDebug"
 
     # Optionally clean local jniLibs and kotlin (they're gitignored)
     echo ""
-    echo -e "${YELLOW}Optional: remove local binding artifacts:${NC}"
-    echo "  rm -rf android/app/src/main/jniLibs/"
-    echo "  rm -rf android/app/src/main/kotlin/uniffi/"
+    printf '%b\n' "${YELLOW}Optional: remove local binding artifacts:${NC}"
+    echo "  rm -rf \"$android_dir/app/src/main/jniLibs/\""
+    echo "  rm -rf \"$android_dir/app/src/main/kotlin/uniffi/\""
 }
 
 # ── Main ─────────────────────────────────────────────────────────────
 
-echo -e "${YELLOW}╔════════════════════════════════════════╗${NC}"
-echo -e "${YELLOW}║   Restore Remote UniFFI Bindings       ║${NC}"
-echo -e "${YELLOW}╚════════════════════════════════════════╝${NC}"
+printf '%b\n' "${YELLOW}╔════════════════════════════════════════╗${NC}"
+printf '%b\n' "${YELLOW}║   Restore Remote UniFFI Bindings       ║${NC}"
+printf '%b\n' "${YELLOW}╚════════════════════════════════════════╝${NC}"
 echo ""
 
 if $WIRE_IOS; then unwire_ios; fi
 if $WIRE_ANDROID; then unwire_android; fi
 
 echo ""
-echo -e "${GREEN}Done. Projects now use published bindings.${NC}"
+printf '%b\n' "${GREEN}Done. Projects now use published bindings.${NC}"

@@ -110,7 +110,9 @@ impure_dispatch_lines() {
 }
 
 # ── dispatch-extension file paths ─────────────────────────────────────
-ANDROID_FILE="$WORKSPACE_ROOT/android/app/src/main/kotlin/app/vauchi/data/PlatformAppEngineDomainDispatch.kt"
+ANDROID_DIR=android-app
+[ -d "$WORKSPACE_ROOT/android-app" ] || [ ! -d "$WORKSPACE_ROOT/android" ] || ANDROID_DIR=android
+ANDROID_FILE="$WORKSPACE_ROOT/$ANDROID_DIR/app/src/main/kotlin/app/vauchi/data/PlatformAppEngineDomainDispatch.kt"
 IOS_FILE="$WORKSPACE_ROOT/ios/Vauchi/Services/PlatformAppEngine+DomainDispatch.swift"
 
 # ── counters ─────────────────────────────────────────────────────────

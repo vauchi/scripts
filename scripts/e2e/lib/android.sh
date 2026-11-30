@@ -261,13 +261,28 @@ android_reset() {
 # Find APK file
 # shellcheck disable=SC2120 # Called from orchestrate.sh which sources this file
 android_find_apk() {
-    local apk_path="${1:-$PROJECT_ROOT/$ANDROID_APK_PATH}"
-    if [ -f "$apk_path" ]; then
-        echo "$apk_path"
+    local apk_path android_dir
+    if [ "$#" -gt 0 ]; then
+        apk_path="$1"
+    elif [ -n "${_E2E_DEFAULT_ANDROID_APK_PATH:-}" ] && \
+         [ "${ANDROID_APK_PATH:-}" = "${_E2E_DEFAULT_ANDROID_APK_PATH:-}" ]; then
+        android_dir="$PROJECT_ROOT/android-app"
+        [ -d "$android_dir" ] || android_dir="$PROJECT_ROOT/android"
+        [ -d "$android_dir" ] || return 1
+        apk_path="$android_dir/app/build/outputs/apk/debug/app-debug.apk"
+        if [ ! -f "$apk_path" ]; then
+            apk_path=$(find "$android_dir" -type f -name "*.apk" -path "*/debug/*" 2>/dev/null | head -1) || return 1
+        fi
     else
-        # Try to find any debug APK
-        find "$PROJECT_ROOT/android" -name "*.apk" -path "*/debug/*" 2>/dev/null | head -1
+        apk_path="${ANDROID_APK_PATH:-}"
     fi
+    [ -n "$apk_path" ] || return 1
+    case "$apk_path" in
+        /*) ;;
+        *) apk_path="$PROJECT_ROOT/$apk_path" ;;
+    esac
+    [ -f "$apk_path" ] || return 1
+    printf '%s\n' "$apk_path"
 }
 
 # Install APK to emulator

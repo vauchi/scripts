@@ -214,6 +214,7 @@ def extract_variants(enum_path: Path, enum_name: str) -> list[str]:
 # the shell names; a workspace that already has the new directory is read
 # there. Looking under one name only would skip the shell and pass.
 RENAMED_DIRS = {
+    "android": "android-app",
     "linux-gtk": "gtk-display",
     "linux-qt": "qt-display",
     "windows": "windows-app",
@@ -255,8 +256,9 @@ def in_workspace(root: Path, rel: str) -> Path:
         independent = independent_android_source(root, rel)
         if independent is not None:
             return independent
-        library = root / "android/display"
-        settings = root / "android/settings.gradle.kts"
+        app = root / ("android-app" if (root / "android-app").is_dir() else "android")
+        library = app / "display"
+        settings = app / "settings.gradle.kts"
         text = re.sub(r"//.*$", "", settings.read_text(encoding="utf-8"), flags=re.M) if settings.is_file() else ""
         if library.is_dir() or '":display"' in text or "':display'" in text:
             return library / rel.removeprefix("android/app/")

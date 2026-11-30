@@ -329,7 +329,7 @@ cmd_setup() {
 
     log_subheader "4. Android APK"
     echo "  - Build: just android"
-    echo "  - APK at: android/app/build/outputs/apk/debug/app-debug.apk"
+    echo "  - APK at: android-app/app/build/outputs/apk/debug/app-debug.apk"
     echo ""
 
     log_subheader "5. Local TLS Relay (Optional)"

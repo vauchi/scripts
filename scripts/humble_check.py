@@ -189,6 +189,17 @@ def canonical_repo(config: dict, repo: str) -> str:
     return config.get("aliases", {}).get(repo, repo)
 
 
+def canonical_baseline(config: dict, baseline: dict) -> dict:
+    """A repository rename preserves its existing rule budgets."""
+    repos = {}
+    for repo, counts in baseline.get("repos", {}).items():
+        name = canonical_repo(config, repo)
+        if name in repos and repos[name] != counts:
+            raise ValueError(f"conflicting baseline aliases for {name}")
+        repos[name] = counts
+    return {**baseline, "repos": repos}
+
+
 def workspace_source_root(config: dict, workspace_root: Path, rel: str) -> Path:
     """A source root in the workspace, or the earlier directory if not moved yet.
 
@@ -211,12 +222,16 @@ def repo_rules(config: dict, repo: str) -> dict[str, dict]:
 
 
 def select_standalone_repo(config: dict, repo: str) -> bool:
-    definition = config.get("standalone_repos", {}).get(repo)
-    if definition is None:
+    definitions = [definition for name, definition in config.get("standalone_repos", {}).items()
+                   if canonical_repo(config, name) == repo]
+    if not definitions:
         return False
     if repo in config["repos"]:
         raise ValueError(f"standalone profile cannot replace registered repo: {repo}")
-    parent = definition["rules_from"]
+    if len(definitions) != 1:
+        raise ValueError(f"multiple standalone profiles for repo: {repo}")
+    definition = definitions[0]
+    parent = canonical_repo(config, definition["rules_from"])
     if parent not in config["repos"]:
         raise ValueError(f"unknown standalone rule source: {parent}")
     policy = config["repos"][parent]
@@ -619,6 +634,8 @@ def main(argv: list[str] | None = None) -> int:
         baseline = load_baseline(args.check)
 
     config = load_config(config_path)
+    if baseline is not None:
+        baseline = canonical_baseline(config, baseline)
     if args.repo:
         args.repo = canonical_repo(config, args.repo)
         if select_standalone_repo(config, args.repo) and (args.release_zero or args.tighten):
@@ -631,7 +648,7 @@ def main(argv: list[str] | None = None) -> int:
         return tighten_baseline(
             workspace_root,
             config,
-            load_baseline(args.tighten),
+            canonical_baseline(config, load_baseline(args.tighten)),
             args.tighten,
             args.lookback,
             args.lookahead,

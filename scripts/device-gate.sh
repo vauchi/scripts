@@ -235,8 +235,10 @@ abi_check() {
             ;;
         android)
             # Same artifact/bindings paths as `just _dt-package-android`.
-            artifact="android/app/src/main/jniLibs/arm64-v8a/libvauchi_platform.so"
-            bindings="android/app/src/local-bindings/kotlin/uniffi/vauchi_platform/vauchi_platform.kt"
+            local android_dir=android-app
+            [ -d "$WORKSPACE_ROOT/$android_dir" ] || android_dir=android
+            artifact="$android_dir/app/src/main/jniLibs/arm64-v8a/libvauchi_platform.so"
+            bindings="$android_dir/app/src/local-bindings/kotlin/uniffi/vauchi_platform/vauchi_platform.kt"
             ;;
     esac
     if [[ ! -f "$artifact" || ! -f "$bindings" ]]; then

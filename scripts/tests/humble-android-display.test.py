@@ -139,14 +139,34 @@ with patch('os.scandir', side_effect=OSError('injected source enumeration failur
             app.parent.mkdir(parents=True)
             app.write_text("val prepared = true\n")
             config = json.loads(CONFIG.read_text())
-            config["repos"] = {"android": config["repos"]["android"]}
+            config["repos"] = {"android-app": config["repos"]["android-app"]}
             config_path = base / "rules.json"
             config_path.write_text(json.dumps(config))
             baseline = base / "baseline.json"
             baseline.write_text(json.dumps({"repos": {"android": {"action_id_minting": 1}}}))
             result = subprocess.run(["python3", str(SCRIPT), "--workspace-root", str(base), "--config", str(config_path), "--check", str(baseline), "--release-zero"], capture_output=True, text=True, check=False)
             self.assertEqual(1, result.returncode, result.stdout + result.stderr)
-            self.assertIn("android.action_id_minting", result.stdout + result.stderr)
+            self.assertIn("android-app.action_id_minting", result.stdout + result.stderr)
+
+    def test_conflicting_legacy_and_current_budgets_are_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            self.fixture(base)
+            app = base / "android/app/src/main/Host.kt"
+            app.parent.mkdir(parents=True)
+            app.write_text("val prepared = true\n")
+            baseline = base / "baseline.json"
+            baseline.write_text(json.dumps({"repos": {
+                "android": {"action_id_minting": 9},
+                "android-app": {"action_id_minting": 0}}}))
+
+            result = subprocess.run(["python3", str(SCRIPT), "--repo", "android-app",
+                                     "--repo-path", str(base / "android"),
+                                     "--check", str(baseline)], capture_output=True,
+                                    text=True, check=False)
+
+            self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+            self.assertIn("conflicting baseline aliases", result.stdout + result.stderr)
 
     def test_standalone_profile_cannot_replace_a_registered_app(self):
         with tempfile.TemporaryDirectory() as temp:

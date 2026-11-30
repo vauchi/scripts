@@ -5,15 +5,21 @@
 set -euo pipefail
 
 WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ "${ANDROID_DIR+x}" == x ]]; then
+    : "${ANDROID_DIR:?ANDROID_DIR must not be empty}"
+    ANDROID_CHECKOUT="$ANDROID_DIR"
+else
+    ANDROID_CHECKOUT=$(cd "$WORKSPACE_ROOT" && source scripts/scripts/resolve-repo.sh && repo_dir android-app)
+fi
+
 
 # Colors for output
-RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
-log_info() { echo -e "${GREEN}[clean]${NC} $1"; }
-log_warn() { echo -e "${YELLOW}[clean]${NC} $1"; }
+log_info() { printf '%b\n' "${GREEN}[clean]${NC} $1"; }
+log_warn() { printf '%b\n' "${YELLOW}[clean]${NC} $1"; }
 
 remove_if_exists() {
     local path="$1"
@@ -29,11 +35,11 @@ remove_if_exists "$WORKSPACE_ROOT/code/target"
 
 # Android artifacts
 log_info "Cleaning Android artifacts..."
-remove_if_exists "$WORKSPACE_ROOT/android/.gradle"
-remove_if_exists "$WORKSPACE_ROOT/android/build"
-remove_if_exists "$WORKSPACE_ROOT/android/app/build"
-remove_if_exists "$WORKSPACE_ROOT/android/.idea"
-remove_if_exists "$WORKSPACE_ROOT/android/local.properties"
+remove_if_exists "$ANDROID_CHECKOUT/.gradle"
+remove_if_exists "$ANDROID_CHECKOUT/build"
+remove_if_exists "$ANDROID_CHECKOUT/app/build"
+remove_if_exists "$ANDROID_CHECKOUT/.idea"
+remove_if_exists "$ANDROID_CHECKOUT/local.properties"
 
 # iOS artifacts
 log_info "Cleaning iOS artifacts..."

@@ -42,17 +42,17 @@
     - |
       export FETCH_SCRIPT_PATH="scripts/humble_check.py"
       export FETCH_SCRIPT_OUTPUT=".ratchet-scripts/humble_check.py"
-      export FETCH_SCRIPT_SHA256="3c236c6e5c0855722c31890b72901ca8a4f842d247cd0a47b8d47d084f73f9d7"
+      export FETCH_SCRIPT_SHA256="6c4b191963bd58c42507cad86c17b5d090ebf5c80b1ad58db76813c41027fcf4"
     - !reference [.verified-fetch-script, before_script]
     - |
       export FETCH_SCRIPT_PATH="scripts/humble_check_rules.json"
       export FETCH_SCRIPT_OUTPUT=".ratchet-scripts/humble_check_rules.json"
-      export FETCH_SCRIPT_SHA256="9b1956eb14e05ded121f40df72ba5e662efa53ac08c6d49a98f993e90d1ffae9"
+      export FETCH_SCRIPT_SHA256="08d737def2804b0bbdf20d7c049563cd528fb563b9dbd9ff6ec408e374b3a821"
     - !reference [.verified-fetch-script, before_script]
     - |
       export FETCH_SCRIPT_PATH="scripts/humble_check.baseline.json"
       export FETCH_SCRIPT_OUTPUT=".ratchet-scripts/humble_check.baseline.json"
-      export FETCH_SCRIPT_SHA256="dab57eb805cf372f4477909ab9d96f3f8911398b5a0ed48c78870cd983948cef"
+      export FETCH_SCRIPT_SHA256="3915f5218ce5b966bfc1f0d162d0d8c00034aaafc950810c09aff687f68c7f59"
     - !reference [.verified-fetch-script, before_script]
     - !reference [.install-python3, before_script]
   script:

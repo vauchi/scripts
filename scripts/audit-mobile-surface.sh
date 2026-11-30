@@ -172,8 +172,10 @@ CORE_APP_SRC="$WORKSPACE_ROOT/core/vauchi-app/src"
 CORE_CABI_SRC="$WORKSPACE_ROOT/core/vauchi-cabi/src"
 IOS_SRC="$WORKSPACE_ROOT/ios/Vauchi"
 MACOS_SRC="$WORKSPACE_ROOT/macos/Vauchi"
-ANDROID_UI="$WORKSPACE_ROOT/android/app/src/main/kotlin/app/vauchi/ui"
-ANDROID_APP_SRC="$WORKSPACE_ROOT/android/app/src/main/kotlin/app/vauchi"
+ANDROID_DIR=android-app
+[ -d "$WORKSPACE_ROOT/android-app" ] || [ ! -d "$WORKSPACE_ROOT/android" ] || ANDROID_DIR=android
+ANDROID_UI="$WORKSPACE_ROOT/$ANDROID_DIR/app/src/main/kotlin/app/vauchi/ui"
+ANDROID_APP_SRC="$WORKSPACE_ROOT/$ANDROID_DIR/app/src/main/kotlin/app/vauchi"
 # tui became tui-display (private#1233); a checkout that has not followed
 # is read under its old name.
 TUI_DIR=tui-display

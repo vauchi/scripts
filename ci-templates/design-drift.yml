@@ -58,7 +58,7 @@
 #     variables:
 #       DESIGN_DRIFT_COMPONENT_DIR: "src/core_ui/components"
 #
-# Kotlin / PascalCase (android):
+# Kotlin / PascalCase (android-app):
 #   check:design-drift:
 #     extends: .design-drift-job
 #     variables:

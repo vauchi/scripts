@@ -27,7 +27,7 @@
 # the content at a different layout (e.g. inside the project dir
 # because a transitive cargo build resolves `../themes` from a nested
 # checkout) must roll their own inline clone — see
-# android/.gitlab-ci.yml `test:snapshots:record` / `test:screenshots`.
+# android-app/.gitlab-ci.yml `test:snapshots:record` / `test:screenshots`.
 
 # Clone locales repository (for TUI/desktop i18n)
 #

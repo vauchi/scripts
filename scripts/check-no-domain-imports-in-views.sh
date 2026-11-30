@@ -8,7 +8,7 @@
 #
 # Usage: check-no-domain-imports-in-views.sh <root> [--strict]
 #
-# <root> may be the multi-repo workspace root (expects `android/app/…`)
+# <root> may be the multi-repo workspace root (expects `android-app/app/…`)
 # or a single-repo android checkout root (expects `app/…`). Both
 # layouts are resolved; when neither tree exists the script no-ops
 # (repos without an android tree).
@@ -96,16 +96,18 @@ if [ ! -d "$WORKSPACE_ROOT" ]; then
     exit 2
 fi
 
-ANDROID_UI="$WORKSPACE_ROOT/android/app/src/main/kotlin/app/vauchi/ui"
+ANDROID_APP_ROOT="$WORKSPACE_ROOT/android-app"
+[ -d "$ANDROID_APP_ROOT" ] || ANDROID_APP_ROOT="$WORKSPACE_ROOT/android"
+ANDROID_UI="$ANDROID_APP_ROOT/app/src/main/kotlin/app/vauchi/ui"
 
 if [ ! -d "$ANDROID_UI" ] && [ -d "$WORKSPACE_ROOT/app/src/main/kotlin/app/vauchi/ui" ]; then
     # Single-repo (android) checkout layout — repo root passed directly.
     ANDROID_UI="$WORKSPACE_ROOT/app/src/main/kotlin/app/vauchi/ui"
 fi
 
-ANDROID_DISPLAY_UI="$WORKSPACE_ROOT/android/display/src/main/kotlin/app/vauchi/ui"
+ANDROID_DISPLAY_UI="$ANDROID_APP_ROOT/display/src/main/kotlin/app/vauchi/ui"
 [ -d "$ANDROID_DISPLAY_UI" ] || ANDROID_DISPLAY_UI="$WORKSPACE_ROOT/display/src/main/kotlin/app/vauchi/ui"
-ANDROID_SETTINGS="$WORKSPACE_ROOT/android/settings.gradle.kts"
+ANDROID_SETTINGS="$ANDROID_APP_ROOT/settings.gradle.kts"
 [ -f "$ANDROID_SETTINGS" ] || ANDROID_SETTINGS="$WORKSPACE_ROOT/settings.gradle.kts"
 if [ -f "$ANDROID_SETTINGS" ]; then
     display_settings=$(sed 's,//.*$,,' "$ANDROID_SETTINGS")

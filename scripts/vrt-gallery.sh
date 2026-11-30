@@ -31,7 +31,9 @@ OUTPUT_FILE="$OUTPUT_DIR/index.html"
 # Platform baseline directories
 IOS_SNAPS="$PROJECT_ROOT/ios/VauchiSnapshotTests/__Snapshots__/VisualRegressionTests"
 MACOS_SNAPS="$PROJECT_ROOT/macos/VauchiSnapshotTests/__Snapshots__/ScreenSnapshotTests"
-ANDROID_SNAPS="$PROJECT_ROOT/android/app/src/screenshotTestDebug/reference/app/vauchi/CoreUIComponentScreenshotTestsKt"
+ANDROID_DIR=android-app
+[ -d "$PROJECT_ROOT/android-app" ] || [ ! -d "$PROJECT_ROOT/android" ] || ANDROID_DIR=android
+ANDROID_SNAPS="$PROJECT_ROOT/$ANDROID_DIR/app/src/screenshotTestDebug/reference/app/vauchi/CoreUIComponentScreenshotTestsKt"
 WEB_DEMO_SNAPS="$PROJECT_ROOT/web-demo/tests/playwright/vrt.spec.ts-snapshots"
 LINUX_GTK_SNAPS="$PROJECT_ROOT/gtk-display/tests/atspi/snapshots/baseline"
 LINUX_QT_SNAPS="$PROJECT_ROOT/qt-display/tests/atspi/snapshots/baseline"
@@ -396,7 +398,7 @@ if [ "$android_count" -gt 0 ]; then
         echo "<div class=\"card\"><h3>$label</h3><img src=\"images/android/$(basename "$f")\" alt=\"$label\" loading=\"lazy\" onclick=\"openLightbox(this)\"></div>" >> "$OUTPUT_FILE"
     done
 else
-    echo '<p class="empty">No Android baselines found. Run ./gradlew updateDebugScreenshotTest in android/ first.</p>' >> "$OUTPUT_FILE"
+    echo '<p class="empty">No Android baselines found. Run ./gradlew updateDebugScreenshotTest in android-app/ first.</p>' >> "$OUTPUT_FILE"
 fi
 
 echo '</div></section>' >> "$OUTPUT_FILE"

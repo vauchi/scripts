@@ -73,12 +73,15 @@
     "linux-qt": "qt-display",
     "windows": "windows-app",
     "cli": "cli-display",
-    "tui": "tui-display"
+    "tui": "tui-display",
+    "android": "android-app"
   },
   "standalone_repos": {
     "android-display": {
-      "rules_from": "android",
-      "source_roots": ["android-display/src/main"]
+      "rules_from": "android-app",
+      "source_roots": [
+        "android-display/src/main"
+      ]
     }
   },
   "repos": {
@@ -225,12 +228,12 @@
         }
       }
     },
-    "android": {
+    "android-app": {
       "source_roots": [
-        "android/app/src/main"
+        "android-app/app/src/main"
       ],
       "gradle_module_roots": {
-        "display": "android/display/src/main"
+        "display": "android-app/display/src/main"
       },
       "extensions": [
         ".kt",

@@ -94,15 +94,17 @@ check_core() {
 }
 
 check_android() {
-    [ -d "$ROOT/android" ] || return 0
-    model='android/app/src/main/kotlin/app/vauchi/ui/coreui/Models.kt'
-    renderer='android/app/src/main/kotlin/app/vauchi/ui/coreui/ScreenRenderer.kt'
-    inline='android/app/src/main/kotlin/app/vauchi/ui/coreui/components/InlineConfirmComponent.kt'
-    editable='android/app/src/main/kotlin/app/vauchi/ui/coreui/components/EditableTextComponent.kt'
-    image='android/app/src/main/kotlin/app/vauchi/ui/coreui/components/ImageCircleComponent.kt'
-    status='android/app/src/main/kotlin/app/vauchi/ui/coreui/components/StatusIndicatorComponent.kt'
-    qr='android/app/src/main/kotlin/app/vauchi/ui/coreui/components/QrCodeComponent.kt'
-    field_list='android/app/src/main/kotlin/app/vauchi/ui/coreui/components/FieldListComponent.kt'
+    local android_dir=android-app
+    [ -d "$ROOT/$android_dir" ] || android_dir=android
+    [ -d "$ROOT/$android_dir" ] || return 0
+    model="$android_dir/app/src/main/kotlin/app/vauchi/ui/coreui/Models.kt"
+    renderer="$android_dir/app/src/main/kotlin/app/vauchi/ui/coreui/ScreenRenderer.kt"
+    inline="$android_dir/app/src/main/kotlin/app/vauchi/ui/coreui/components/InlineConfirmComponent.kt"
+    editable="$android_dir/app/src/main/kotlin/app/vauchi/ui/coreui/components/EditableTextComponent.kt"
+    image="$android_dir/app/src/main/kotlin/app/vauchi/ui/coreui/components/ImageCircleComponent.kt"
+    status="$android_dir/app/src/main/kotlin/app/vauchi/ui/coreui/components/StatusIndicatorComponent.kt"
+    qr="$android_dir/app/src/main/kotlin/app/vauchi/ui/coreui/components/QrCodeComponent.kt"
+    field_list="$android_dir/app/src/main/kotlin/app/vauchi/ui/coreui/components/FieldListComponent.kt"
     for file in "$model" "$renderer" "$inline" "$editable" "$image" "$status" "$qr" "$field_list"; do require_file "$file" || return 0; done
     require_tokens "$model" 'core-owned component field' \
         confirmActionId cancelActionId editText saveText cancelText \

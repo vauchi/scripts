@@ -22,7 +22,7 @@
 # (`_private/docs/problems/2026-04-25-isimported-frontend-cleanup/`).
 #
 # Scope: this script fences off only the *view* layer
-# (`ios/Vauchi/Views/` + `android/app/src/main/kotlin/app/vauchi/ui/`).
+# (`ios/Vauchi/Views/` + `android-app/app/src/main/kotlin/app/vauchi/ui/`).
 # The model, repository, and view-model layers may legitimately read
 # the field — the rule is "the view layer never branches on it".
 #
@@ -55,17 +55,19 @@ if [ ! -d "$WORKSPACE_ROOT" ]; then
 fi
 
 IOS_VIEWS="$WORKSPACE_ROOT/ios/Vauchi/Views"
-ANDROID_UI="$WORKSPACE_ROOT/android/app/src/main/kotlin/app/vauchi/ui"
+ANDROID_APP_ROOT="$WORKSPACE_ROOT/android-app"
+[ -d "$ANDROID_APP_ROOT" ] || ANDROID_APP_ROOT="$WORKSPACE_ROOT/android"
+ANDROID_UI="$ANDROID_APP_ROOT/app/src/main/kotlin/app/vauchi/ui"
 
-# Layout resolution: multi-repo workspace root (ios/ + android/ subdirs)
+# Layout resolution: multi-repo workspace root (ios/ + android-app/ subdirs)
 # or single-repo checkout root (Vauchi/ or app/ directly). Missing trees
 # are skipped by the scanners below.
 [ -d "$IOS_VIEWS" ] || IOS_VIEWS="$WORKSPACE_ROOT/Vauchi/Views"
 [ -d "$ANDROID_UI" ] || ANDROID_UI="$WORKSPACE_ROOT/app/src/main/kotlin/app/vauchi/ui"
 
-ANDROID_DISPLAY_UI="$WORKSPACE_ROOT/android/display/src/main/kotlin/app/vauchi/ui"
+ANDROID_DISPLAY_UI="$ANDROID_APP_ROOT/display/src/main/kotlin/app/vauchi/ui"
 [ -d "$ANDROID_DISPLAY_UI" ] || ANDROID_DISPLAY_UI="$WORKSPACE_ROOT/display/src/main/kotlin/app/vauchi/ui"
-ANDROID_SETTINGS="$WORKSPACE_ROOT/android/settings.gradle.kts"
+ANDROID_SETTINGS="$ANDROID_APP_ROOT/settings.gradle.kts"
 [ -f "$ANDROID_SETTINGS" ] || ANDROID_SETTINGS="$WORKSPACE_ROOT/settings.gradle.kts"
 if [ -f "$ANDROID_SETTINGS" ]; then
     display_settings=$(sed 's,//.*$,,' "$ANDROID_SETTINGS")

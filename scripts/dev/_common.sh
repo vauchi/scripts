@@ -32,7 +32,11 @@ export IOS_DERIVED_DATA_DIR="$IOS_CACHE_DIR/DerivedData"
 export TEST_DATA_DIR="$TMP_DIR/test-data"
 
 # Platform directories
-export ANDROID_DIR="$PROJECT_ROOT/android"
+if [ "${ANDROID_DIR+x}" != x ]; then
+    ANDROID_DIR="$PROJECT_ROOT/android-app"
+    [ -d "$ANDROID_DIR" ] || [ ! -d "$PROJECT_ROOT/android" ] || ANDROID_DIR="$PROJECT_ROOT/android"
+fi
+export ANDROID_DIR
 export IOS_DIR="$PROJECT_ROOT/ios"
 
 # Ensure directories exist
@@ -85,7 +89,7 @@ export NC='\033[0m' # No Color
 print_status() {
     local color="$1"
     local message="$2"
-    echo -e "${color}${message}${NC}"
+    printf '%b\n' "${color}${message}${NC}"
 }
 
 print_info() { print_status "$BLUE" "$1"; }

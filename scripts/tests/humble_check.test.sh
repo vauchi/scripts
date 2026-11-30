@@ -78,6 +78,31 @@ test_android_display_module_keeps_rules() {
     rm -rf "$root"
 }
 
+test_android_app_rename_keeps_enforcement_and_backend_failures() {
+    root=$(mktemp -d)
+    repo="$root/android-app"
+    mkdir -p "$repo/app/src/main/kotlin"
+    printf 'include(":app")\n' >"$repo/settings.gradle.kts"
+    printf 'val action = "edit_avatar"\n' >"$repo/app/src/main/kotlin/View.kt"
+    for name in android-app android; do
+        set +e
+        out=$(python3 "$SCRIPT" --repo "$name" --repo-path "$repo" --config "$CONFIG")
+        got=$?
+        set -e
+        assert_eq "renamed Android $name scan runs" 0 "$got"
+        if [ "$got" -eq 0 ]; then
+            assert_eq "renamed Android $name retains action-id rule" 1 "$(extract_counter "$out" action_id_minting)"
+        fi
+    done
+    rm -rf "$repo/app/src/main"
+    set +e
+    python3 "$SCRIPT" --repo android-app --repo-path "$repo" --config "$CONFIG" >/dev/null 2>&1
+    got=$?
+    set -e
+    assert_eq "renamed Android missing sources fail" 2 "$got"
+    rm -rf "$root"
+}
+
 # test_repo_path_resolves_repo_relative_roots — per-repo CI scans real files
 test_repo_path_resolves_repo_relative_roots() {
     root=$(mktemp -d)
@@ -1131,6 +1156,8 @@ test_renamed_repo_keeps_its_rules
 test_windows_app_keeps_its_rules
 test_terminal_renames_keep_their_rules
 test_android_display_module_keeps_rules
+
+test_android_app_rename_keeps_enforcement_and_backend_failures
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

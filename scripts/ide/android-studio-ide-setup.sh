@@ -15,7 +15,7 @@
 #   - Android Studio with NDK installed via SDK Manager
 #
 # After running this script:
-#   1. Open the android/ folder in Android Studio
+#   1. Open the android-app/ folder in Android Studio
 #   2. Sync Gradle
 #   3. Build and run
 
@@ -33,26 +33,26 @@ BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
 print_step() {
-    echo -e "\n${BLUE}==>${NC} $1"
+    printf '%b\n' "\n${BLUE}==>${NC} $1"
 }
 
 print_success() {
-    echo -e "${GREEN}✓${NC} $1"
+    printf '%b\n' "${GREEN}✓${NC} $1"
 }
 
 print_warning() {
-    echo -e "${YELLOW}⚠${NC} $1"
+    printf '%b\n' "${YELLOW}⚠${NC} $1"
 }
 
 print_error() {
-    echo -e "${RED}✗${NC} $1"
+    printf '%b\n' "${RED}✗${NC} $1"
 }
 
-echo -e "${YELLOW}"
+printf '%b\n' "${YELLOW}"
 echo "╔════════════════════════════════════════════════════════════╗"
 echo "║         Vauchi Android Studio Setup                        ║"
 echo "╚════════════════════════════════════════════════════════════╝"
-echo -e "${NC}"
+printf '%b\n' "${NC}"
 
 # Check Rust
 print_step "Checking Rust installation..."
@@ -145,7 +145,8 @@ fi
 # Verify outputs
 print_step "Verifying build outputs..."
 
-ANDROID_DIR="$WORKSPACE_ROOT/android"
+ANDROID_DIR="$WORKSPACE_ROOT/android-app"
+[ -d "$ANDROID_DIR" ] || ANDROID_DIR="$WORKSPACE_ROOT/android"
 JNILIBS_DIR="$ANDROID_DIR/app/src/main/jniLibs"
 KOTLIN_DIR="$ANDROID_DIR/app/src/main/kotlin/uniffi/vauchi_platform"
 
@@ -169,11 +170,11 @@ fi
 
 # Summary
 echo ""
-echo -e "${GREEN}"
+printf '%b\n' "${GREEN}"
 echo "╔════════════════════════════════════════════════════════════╗"
 echo "║                  Setup Complete!                           ║"
 echo "╚════════════════════════════════════════════════════════════╝"
-echo -e "${NC}"
+printf '%b\n' "${NC}"
 echo ""
 echo "Next steps:"
 echo "  1. Open Android Studio"

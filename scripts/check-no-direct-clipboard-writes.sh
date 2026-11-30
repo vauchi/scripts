@@ -21,7 +21,7 @@
 #
 # Scope: this script fences off only the *view* layer
 # (`ios/Vauchi/Views/`, `ios/Vauchi/CoreUI/`,
-# `android/app/src/main/kotlin/app/vauchi/ui/`).
+# `android-app/app/src/main/kotlin/app/vauchi/ui/`).
 # The helper modules themselves and the model / repository / view-
 # model layers are excluded — those are the only callers allowed to
 # touch the platform pasteboard API.
@@ -33,7 +33,7 @@
 #            the only allowed call site.
 #   Android: `\.setPrimaryClip\b` — the only platform write API the
 #            helper uses; the helper lives in
-#            `android/app/src/main/kotlin/app/vauchi/util/ClipboardUtils.kt`.
+#            `android-app/app/src/main/kotlin/app/vauchi/util/ClipboardUtils.kt`.
 #
 # Reads (`primaryClip` getter, `NSPasteboard.string(forType:)`) are
 # fine — there's nothing to leak in that direction.
@@ -63,18 +63,20 @@ fi
 
 IOS_VIEWS="$WORKSPACE_ROOT/ios/Vauchi/Views"
 IOS_COREUI="$WORKSPACE_ROOT/ios/Vauchi/CoreUI"
-ANDROID_UI="$WORKSPACE_ROOT/android/app/src/main/kotlin/app/vauchi/ui"
+ANDROID_APP_ROOT="$WORKSPACE_ROOT/android-app"
+[ -d "$ANDROID_APP_ROOT" ] || ANDROID_APP_ROOT="$WORKSPACE_ROOT/android"
+ANDROID_UI="$ANDROID_APP_ROOT/app/src/main/kotlin/app/vauchi/ui"
 
-# Layout resolution: multi-repo workspace root (ios/ + android/ subdirs)
+# Layout resolution: multi-repo workspace root (ios/ + android-app/ subdirs)
 # or single-repo checkout root (Vauchi/ or app/ directly). Missing trees
 # are skipped by the scanners below.
 [ -d "$IOS_VIEWS" ] || IOS_VIEWS="$WORKSPACE_ROOT/Vauchi/Views"
 [ -d "$IOS_COREUI" ] || IOS_COREUI="$WORKSPACE_ROOT/Vauchi/CoreUI"
 [ -d "$ANDROID_UI" ] || ANDROID_UI="$WORKSPACE_ROOT/app/src/main/kotlin/app/vauchi/ui"
 
-ANDROID_DISPLAY_UI="$WORKSPACE_ROOT/android/display/src/main/kotlin/app/vauchi/ui"
+ANDROID_DISPLAY_UI="$ANDROID_APP_ROOT/display/src/main/kotlin/app/vauchi/ui"
 [ -d "$ANDROID_DISPLAY_UI" ] || ANDROID_DISPLAY_UI="$WORKSPACE_ROOT/display/src/main/kotlin/app/vauchi/ui"
-ANDROID_SETTINGS="$WORKSPACE_ROOT/android/settings.gradle.kts"
+ANDROID_SETTINGS="$ANDROID_APP_ROOT/settings.gradle.kts"
 [ -f "$ANDROID_SETTINGS" ] || ANDROID_SETTINGS="$WORKSPACE_ROOT/settings.gradle.kts"
 if [ -f "$ANDROID_SETTINGS" ]; then
     display_settings=$(sed 's,//.*$,,' "$ANDROID_SETTINGS")
@@ -161,7 +163,7 @@ if [ "$VIOLATIONS" -gt 0 ]; then
     echo "  iOS:     ContactActions.copyToClipboard(_:)"
     echo "             ios/Vauchi/Services/ContactActions.swift"
     echo "  Android: ClipboardUtils.copyWithAutoClear(...) or ClipboardUtils.copy(...)"
-    echo "             android/app/src/main/kotlin/app/vauchi/util/ClipboardUtils.kt"
+    echo "             android-app/app/src/main/kotlin/app/vauchi/util/ClipboardUtils.kt"
     echo
     echo "See _private/docs/reference/2026-05-02-clipboard-protection.md"
     exit 1

@@ -20,7 +20,7 @@
 #   - .verify-on-upstream-prerelease: Rule for upstream pre-release verification (requires UPSTREAM_CORE_VERSION)
 #   - .verify-nextest-artifacts: Junit artifact template for nextest verify jobs
 #
-# Mobile distribution: core triggers consumer repos (ios, macos, android) directly.
+# Mobile distribution: core triggers consumer repos (ios, macos, android-app) directly.
 # vauchi-platform-swift is updated via core's update:swift-bindings (git push).
 # vauchi-platform-kotlin is archived — Maven AAR published from core's publish:maven.
 
@@ -60,7 +60,7 @@
 # Mobile Distribution Triggers
 # ============================================================
 #
-# Core triggers consumer repos (ios, macos, android) directly via trigger: keyword.
+# Core triggers consumer repos (ios, macos, android-app) directly via trigger: keyword.
 # vauchi-platform-swift receives bindings via core's update:swift-bindings job (git push).
 # vauchi-platform-kotlin is archived — Maven AAR published from core's publish:maven.
 #

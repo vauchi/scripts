@@ -164,7 +164,13 @@ WORKSPACE
 # ── Android ──────────────────────────────────────────────────────────
 
 wire_android() {
-    local android_dir="$WORKSPACE_ROOT/android"
+    local android_dir
+    if [[ "${ANDROID_DIR+x}" == x ]]; then
+        : "${ANDROID_DIR:?ANDROID_DIR must not be empty}"
+        android_dir="$ANDROID_DIR"
+    else
+        android_dir=$(cd "$WORKSPACE_ROOT" && source "$SCRIPT_DIR/scripts/resolve-repo.sh" && repo_dir android-app)
+    fi
     local gradle="$android_dir/app/build.gradle.kts"
 
     printf '%b\n' "${BLUE}=== Wiring Android local bindings ===${NC}"
@@ -188,7 +194,7 @@ wire_android() {
     printf '%b\n' "${GREEN}Android ready for local bindings.${NC}"
     echo ""
     echo "Build with:"
-    echo "  cd android && ./gradlew assembleDebug -PlocalBindings"
+    echo "  cd \"$android_dir\" && ./gradlew assembleDebug -PlocalBindings"
 }
 
 # ── Main ─────────────────────────────────────────────────────────────

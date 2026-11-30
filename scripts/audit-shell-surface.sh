@@ -102,8 +102,10 @@ DOMAIN_WORDS='MyInfo|MyCard|Contacts|ContactDetail|ContactEdit|EntryDetail|Group
 # Same roots as audit-mobile-surface.sh counters 6 / 7 / 7b.
 IOS_SRC="$WORKSPACE_ROOT/ios/Vauchi"
 MACOS_SRC="$WORKSPACE_ROOT/macos/Vauchi"
-ANDROID_UI="$WORKSPACE_ROOT/android/app/src/main/kotlin/app/vauchi/ui"
-ANDROID_SRC="$WORKSPACE_ROOT/android/app/src/main"
+ANDROID_DIR=android-app
+[ -d "$WORKSPACE_ROOT/android-app" ] || [ ! -d "$WORKSPACE_ROOT/android" ] || ANDROID_DIR=android
+ANDROID_UI="$WORKSPACE_ROOT/$ANDROID_DIR/app/src/main/kotlin/app/vauchi/ui"
+ANDROID_SRC="$WORKSPACE_ROOT/$ANDROID_DIR/app/src/main"
 
 # ── counters 1–3: Mobile* domain-type references ─────────────────────
 # Each block is a verbatim replica of the corresponding

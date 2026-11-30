@@ -24,8 +24,8 @@ stamp_file() {
     case "$repo" in
         core|cli|tui|cli-display|tui-display|relay|e2e)
             echo "$_STAMP_WS_ROOT/$repo/target/.checks-passed" ;;
-        android)
-            echo "$_STAMP_WS_ROOT/android/.gradle/.checks-passed" ;;
+        android|android-app)
+            echo "$_STAMP_WS_ROOT/$repo/.gradle/.checks-passed" ;;
         ios)
             echo "$_STAMP_WS_ROOT/ios/.build/.checks-passed" ;;
         linux-gtk|linux-qt|gtk-display|qt-display|macos|windows|windows-app)
@@ -76,7 +76,7 @@ stamp_valid() {
 stamp_repo_from_dir() {
     local dir_name="${1:?stamp_repo_from_dir requires a directory name}"
     case "$dir_name" in
-        core|cli|tui|cli-display|tui-display|relay|e2e|android|ios|linux-gtk|linux-qt|gtk-display|qt-display|macos|windows|windows-app)
+        core|cli|tui|cli-display|tui-display|relay|e2e|android|android-app|ios|linux-gtk|linux-qt|gtk-display|qt-display|macos|windows|windows-app)
             echo "$dir_name" ;;
         *)
             echo ""
