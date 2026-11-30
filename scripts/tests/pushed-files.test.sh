@@ -53,7 +53,7 @@ git -C "$fixture" commit -qm 'fixture: docs after the Rust change'
 head=$(git -C "$fixture" rev-parse HEAD)
 
 pushed() {
-    printf '%s\n' "$1" | (cd "$fixture" && bash "$PUSHED") | sort | tr '\n' ' '
+    printf '%s\n' "$1" | (cd "$fixture" && bash "$PUSHED") | LC_ALL=C sort | tr '\n' ' '
 }
 
 check "a push to a new branch name carries every commit not on main" \

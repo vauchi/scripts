@@ -592,18 +592,18 @@ if [[ "$_STAMP_SKIP" != "1" ]]; then
         # Prevents pre-existing workspace compile issues from blocking
         # docs/CI/YAML/Python-only pushes that never exercise the Rust
         # build graph. Rust-touching pushes still get fully gated.
-        UPSTREAM=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)
-        if [[ -n "$UPSTREAM" ]]; then
-            DIFF_RANGE="$UPSTREAM..HEAD"
-        else
-            DIFF_RANGE="origin/main..HEAD"
-        fi
-        CHANGED_FILES=$(git diff --name-only "$DIFF_RANGE" 2>/dev/null || true)
+        # What the push carries, from the refs git hands the hook, not
+        # from upstream..HEAD: a Rust commit already on the upstream,
+        # pushed to another branch name, used to skip all three
+        # (vauchi/private#871). A list that cannot be made runs the checks.
+        RUST_PATTERN='\.(rs|toml)$|(^|/)Cargo\.lock$|(^|/)rust-toolchain\b|(^|/)\.cargo/'
         _SKIP_FMT="${_SKIP_FMT:-0}"
-        if [[ -n "$CHANGED_FILES" ]] && ! echo "$CHANGED_FILES" |
-            grep -qE '\.(rs|toml)$|(^|/)rust-toolchain\b|(^|/)\.cargo/'; then
+        if CHANGED_FILES=$(printf '%s\n' "$PUSH_SPECS" |
+            bash "$_WORKSPACE_ROOT/scripts/scripts/pushed-files.sh") &&
+            [[ -n "$CHANGED_FILES" ]] &&
+            ! echo "$CHANGED_FILES" | grep -qE "$RUST_PATTERN"; then
             echo ""
-            echo "  No Rust changes in $DIFF_RANGE — skipping fmt + clippy + tests."
+            echo "  No Rust changes in this push — skipping fmt + clippy + tests."
             _SKIP_FMT=1
             _SKIP_CLIPPY_TEST=1
         fi
