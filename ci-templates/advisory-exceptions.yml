@@ -31,7 +31,7 @@ include:
     - |
       export FETCH_SCRIPT_PATH="scripts/check-advisory-exceptions.py"
       export FETCH_SCRIPT_OUTPUT=".advisory-exceptions/check-advisory-exceptions.py"
-      export FETCH_SCRIPT_SHA256="dd13233a7bd422df2b2917c141113d408146f309de4af4817e45b440eeb5443c"
+      export FETCH_SCRIPT_SHA256="c88841d9aaf63f955d22feb3f26482a6ad45f6db2f08b09994a8231bf3abd857"
       mkdir -p .advisory-exceptions
     - !reference [.verified-fetch-script, before_script]
   script:

@@ -23,12 +23,12 @@ or not. Neither tool knows expiry, so this check enforces it: review-by may
 not have passed, nor lie more than 30 days (vulnerability) or 90 days
 (warning) ahead.
 
-`audit-flags` fails closed: an entry whose metadata fails the check is not
-passed to cargo-audit, so an expired exception turns the audit red even in
-a repository that does not run `check`. Bare IDs, the pre-amendment format,
-are still passed until their repository migrates, and an ID that is not an
-advisory ID is refused outright because the flags are word-split by the
-shell into cargo-audit's arguments.
+`audit-flags` fails closed: an entry whose metadata fails the check, a bare
+ID included, is not passed to cargo-audit, so an expired exception turns the
+audit red even in a repository that does not run `check`. It prints nothing
+while .cargo/audit.toml ignores anything, because cargo-audit reads that
+file by itself, and it refuses an ID that is not an advisory ID because the
+flags are word-split by the shell into cargo-audit's arguments.
 
 Usage:
     check-advisory-exceptions.py check [--today YYYY-MM-DD] DENY_TOML...
@@ -189,6 +189,9 @@ def exception_problems(path: Path, today: date) -> list[str]:
 
 def audit_flags(path: Path, today: date) -> tuple[list[str], list[str]]:
     """cargo-audit's --ignore flags, and a notice for each entry left out."""
+    legacy = legacy_audit_problems(path)
+    if legacy:
+        raise ValueError(legacy[0])
     flags: list[str] = []
     notices: list[str] = []
     seen: set[str] = set()
@@ -199,7 +202,7 @@ def audit_flags(path: Path, today: date) -> tuple[list[str], list[str]]:
         if advisory_id in seen:
             continue
         seen.add(advisory_id)
-        if problems and not isinstance(item, str):
+        if problems:
             detail = "; ".join(problem.split(": ", 1)[1] for problem in problems)
             notices.append(f"NOT IGNORED: {advisory_id}: {detail}")
             continue
