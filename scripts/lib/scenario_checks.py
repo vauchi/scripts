@@ -96,7 +96,7 @@ def annotation_has_test(lines: list[str], index: int, suffix: str) -> bool:
     declaration = " ".join(declarations)
     attributes = " ".join(line.strip() for line in lines[before:index]) + " " + declaration
     if suffix == ".rs":
-        return bool(re.search(r"#\[(?:(?:\w+::)*test|rstest)(?:\([^]]*\))?\]", attributes)
+        return bool(re.search(r"#\[(?:\w+::)*(?:test|rstest)(?:\([^]]*\))?\]", attributes)
                     and re.match(r"(?:#\[[^]]*\]\s*)*(?:pub\s+)?(?:async\s+)?"
                                  r"fn\s+\w+\s*\([^;{]*\)[^;{]*\{", declaration))
     if suffix == ".swift":
