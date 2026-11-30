@@ -182,6 +182,13 @@ secret_detection:
 # second list again; the RC-tag audit (.rc-security-audit) runs this same
 # script. The checker is fetched even without a deny.toml so a broken fetch
 # fails here, not on the first repository that adds one.
+#
+# A failing audit on the default branch or a schedule hands its findings to
+# advisory-tracking-issue.py, which keeps one keyed issue per advisory and
+# repository in vauchi/private and escalates an untriaged one to
+# ADVISORY_ESCALATE_TO after a day (ADR-086 items 3 and 4,
+# vauchi/private#1413). It needs ADVISORY_ISSUE_TOKEN, a protected group
+# variable, so merge request pipelines neither see the token nor report.
 .security-audit:
   stage: security
   script:
@@ -192,7 +199,14 @@ secret_detection:
       mkdir -p .advisory-exceptions
     - !reference [.verified-fetch-script, before_script]
     - |
+      export FETCH_SCRIPT_PATH="scripts/advisory-tracking-issue.py"
+      export FETCH_SCRIPT_OUTPUT=".advisory-exceptions/advisory-tracking-issue.py"
+      export FETCH_SCRIPT_SHA256="f2e113e8e4628c0ff5545b51bdadee8f136f940c1ec0271a90bb2cef9bd4d774"
+    - !reference [.verified-fetch-script, before_script]
+    - |
       set -euo pipefail
+      CHECKER=".advisory-exceptions/check-advisory-exceptions.py"
+      TRACKER=".advisory-exceptions/advisory-tracking-issue.py"
       if [ -n "${AUDIT_IGNORES:-}" ]; then
         echo "ERROR: AUDIT_IGNORES is set; move its IDs into deny.toml and remove it (vauchi/private#1277)" >&2
         exit 1
@@ -203,10 +217,30 @@ secret_detection:
           echo "ERROR: python3 3.11 or newer is required to read deny.toml's advisory exceptions (vauchi/private#1277)" >&2
           exit 1
         fi
-        DENY_IGNORES=$(python3 "$FETCH_SCRIPT_OUTPUT" audit-flags deny.toml)
+        DENY_IGNORES=$(python3 "$CHECKER" audit-flags deny.toml)
       fi
+      audit_status=0
       # shellcheck disable=SC2086 # each flag and advisory ID is one word
-      cargo audit --deny warnings $DENY_IGNORES
+      cargo audit --deny warnings $DENY_IGNORES || audit_status=$?
+      if [ "$audit_status" -ne 0 ] && {
+           { [ -n "${CI_COMMIT_BRANCH:-}" ] && [ "$CI_COMMIT_BRANCH" = "${CI_DEFAULT_BRANCH:-}" ]; } ||
+           [ "${CI_PIPELINE_SOURCE:-}" = "schedule" ]; }; then
+        # cargo-audit exits non-zero on the very findings the report carries.
+        # shellcheck disable=SC2086
+        cargo audit --json --no-fetch --deny warnings $DENY_IGNORES > .advisory-exceptions/audit.json ||
+          [ -s .advisory-exceptions/audit.json ]
+        set -- --audit-json .advisory-exceptions/audit.json \
+          --repository "$CI_PROJECT_PATH" --pipeline-url "$CI_PIPELINE_URL"
+        if [ -n "${ADVISORY_ESCALATE_TO:-}" ]; then
+          set -- "$@" --escalate-to "$ADVISORY_ESCALATE_TO"
+        else
+          echo "WARNING: ADVISORY_ESCALATE_TO is unset; an untriaged finding is not escalated (ADR-086 item 4)" >&2
+        fi
+        if ! python3 "$TRACKER" "$@"; then
+          echo "ERROR: the advisory tracking issue was not updated (vauchi/private#1413)" >&2
+        fi
+      fi
+      exit "$audit_status"
 
 # Rust license compliance (cargo-deny)
 .security-licenses:
