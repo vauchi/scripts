@@ -45,11 +45,15 @@ if [[ "$mode" == check ]]; then
 fi
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-cargo build --quiet --locked --release -j "${CARGO_BUILD_JOBS:-8}" --manifest-path "$tool_root/Cargo.toml" \
-    --target-dir "$target_dir" || die 'analyzer build failed'
+# Cargo reads .cargo/config.toml from its working directory up. Run it from
+# the scratch directory, outside the workspace, so local path-override
+# patches cannot reach a --locked build (private#1454); paths are absolute.
+(cd "$scratch" && cargo build --quiet --locked --release -j "${CARGO_BUILD_JOBS:-8}" \
+    --manifest-path "$tool_root/Cargo.toml" --target-dir "$target_dir") || die 'analyzer build failed'
 [[ -x "$binary" ]] || die 'analyzer executable missing after build'
 if [[ -f "$source_root/Cargo.toml" ]]; then
-    cargo metadata --no-deps --format-version 1 --locked --manifest-path "$source_root/Cargo.toml" > "$scratch/cargo-metadata.json" || die 'Cargo metadata failed'
+    (cd "$scratch" && cargo metadata --no-deps --format-version 1 --locked \
+        --manifest-path "$source_root/Cargo.toml") > "$scratch/cargo-metadata.json" || die 'Cargo metadata failed'
     mkdir -p "$target_dir/generated"
     cp "$scratch/cargo-metadata.json" "$target_dir/generated/cargo-metadata.json"
 fi
