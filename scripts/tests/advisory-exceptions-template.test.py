@@ -125,6 +125,15 @@ def test_a_deny_toml_under_a_path_with_spaces_is_checked_once():
     assert "web demo/deny.toml" in result.stdout
 
 
+def test_deny_tomls_of_crates_in_the_in_project_cargo_homes_are_not_checked():
+    unowned = '[advisories]\nignore = ["RUSTSEC-2021-0127"]\n'
+    result = run_job({"deny.toml": deny_toml(VALID_REASON),
+                      ".cargo/registry/src/index/orion-0.17.14/deny.toml": unowned,
+                      ".cargo-ci/registry/src/index/cargo-0.96.0/deny.toml": unowned})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["OK: deny.toml"]
+
+
 def test_a_legacy_audit_ignores_variable_fails_the_job():
     result = run_job({"deny.toml": deny_toml(VALID_REASON)},
                      audit_ignores="--ignore RUSTSEC-2026-0543")
