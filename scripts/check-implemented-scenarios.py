@@ -39,6 +39,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from lib.scenario_checks import annotation_has_test, check_empty_steps
+
 SOURCE_SUFFIXES = {
     ".rs", ".swift", ".kt", ".kts", ".cs", ".ts", ".tsx", ".js", ".mjs",
     ".py", ".cpp", ".cc", ".h", ".hpp", ".sh",
@@ -89,7 +92,7 @@ def parse_annotation(body: str) -> tuple[str, str] | None:
     return feature, normalise(name)
 
 
-def annotated_scenarios(repos: list[Path]) -> set[tuple[str, str]]:
+def annotated_scenarios(repos: list[Path], live_implemented=None, orphans=None) -> set[tuple[str, str]]:
     found: set[tuple[str, str]] = set()
     for repo in repos:
         for dirpath, dirnames, filenames in os.walk(repo):
@@ -98,17 +101,24 @@ def annotated_scenarios(repos: list[Path]) -> set[tuple[str, str]]:
                 if Path(filename).suffix not in SOURCE_SUFFIXES:
                     continue
                 try:
-                    text = Path(dirpath, filename).read_text(encoding="utf-8")
+                    path = Path(dirpath, filename)
+                    text = path.read_text(encoding="utf-8")
                 except (UnicodeDecodeError, OSError):
+                    if live_implemented is not None:
+                        raise
                     continue
                 if "@scenario:" not in text:
                     continue
-                for line in text.splitlines():
+                lines = text.splitlines()
+                for index, line in enumerate(lines):
                     match = ANNOTATION.search(line)
                     if match:
                         parsed = parse_annotation(match.group(1))
                         if parsed:
                             found.add(parsed)
+                            if (live_implemented is not None and parsed in live_implemented
+                                    and not annotation_has_test(lines, index, path.suffix)):
+                                orphans.append(f"{path}:{index + 1}: {live_implemented[parsed]}")
     return found
 
 
@@ -211,11 +221,26 @@ def main() -> int:
     parser.add_argument("--dangling-baseline", type=Path,
                         help="also fail on @scenario annotations naming no scenario "
                              "that are not in this shrink-only list")
+    parser.add_argument("--require-live-tests", action="store_true",
+                        help="require each @implemented annotation to adjoin a live test declaration")
+    parser.add_argument("--fail-on-empty-steps", action="store_true",
+                        help="fail on empty cucumber step bodies under --steps")
+    parser.add_argument("--steps", type=Path, help="Rust cucumber step directory")
+    parser.add_argument("--empty-steps-baseline", type=Path,
+                        help="shrink-only list of relative-file::function empty steps; "
+                             "--strict rejects stale entries, --write-baseline rewrites it")
     mode.add_argument("--added-since", metavar="BASE_SHA",
                       help="check only the annotations added since this commit in the "
                            "one given repository; each must name a scenario")
     parser.add_argument("repos", type=Path, nargs="+")
     args = parser.parse_args()
+
+    if args.fail_on_empty_steps and args.steps is None:
+        parser.error("--fail-on-empty-steps requires --steps")
+    if (args.steps or args.empty_steps_baseline) and not args.fail_on_empty_steps:
+        parser.error("--steps and --empty-steps-baseline require --fail-on-empty-steps")
+    if args.added_since and (args.require_live_tests or args.fail_on_empty_steps):
+        parser.error("--added-since cannot be combined with the full-tree checks")
 
     if not any(args.features.glob("*.feature")):
         print(f"ERROR: no .feature files in {args.features}", file=sys.stderr)
@@ -233,7 +258,18 @@ def main() -> int:
         parser.error("--baseline is required unless --added-since is given")
 
     implemented = implemented_scenarios(args.features)
-    annotated = annotated_scenarios(args.repos)
+    orphans: list[str] = []
+    try:
+        annotated = annotated_scenarios(
+            args.repos, implemented if args.require_live_tests else None, orphans)
+        empty_result = check_empty_steps(args) if args.fail_on_empty_steps else 0
+    except (OSError, UnicodeError, ValueError) as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 2
+    if orphans:
+        print(f"{len(orphans)} @implemented annotation(s) without a live test declaration:")
+        for site in sorted(orphans):
+            print(f"  {site}")
     untested = {key: shown for key, shown in implemented.items() if key not in annotated}
 
     scenarios = every_scenario(args.features)
@@ -248,7 +284,7 @@ def main() -> int:
             args.dangling_baseline.write_text(
                 DANGLING_HEADER + "".join(f"{line}\n" for line in names), encoding="utf-8")
             print(f"Wrote {len(names)} annotations naming no scenario to {args.dangling_baseline}")
-        return 0
+        return 1 if orphans or empty_result else 0
 
     new_dangling: list[str] = []
     if args.dangling_baseline:
@@ -280,7 +316,7 @@ def main() -> int:
               "- remove from the baseline:")
         for shown in stale:
             print(f"  {shown}")
-    if new or new_dangling or (args.strict and stale):
+    if new or new_dangling or orphans or empty_result or (args.strict and stale):
         return 1
     return 0
 
