@@ -29,6 +29,25 @@ if [ -z "$BASE" ]; then
     exit 1
 fi
 
+# A base or head git cannot resolve (a shallow clone, a mistyped sha)
+# would make every diff below fail silently and the gate pass with zero
+# tests found (vauchi/private#203).
+for revision in "$BASE" "$HEAD"; do
+    # A CI clone is often too shallow to hold the merge request's base:
+    # ask the remote for it once before giving up.
+    if ! git rev-parse --verify --quiet "${revision}^{commit}" >/dev/null; then
+        git fetch --quiet origin "$revision" 2>/dev/null || true
+    fi
+    if ! git rev-parse --verify --quiet "${revision}^{commit}" >/dev/null; then
+        echo "ERROR: cannot read revision $revision; the gate did not run"
+        exit 2
+    fi
+done
+if ! git merge-base "$BASE" "$HEAD" >/dev/null 2>&1; then
+    echo "ERROR: $BASE and $HEAD share no history here; the gate did not run"
+    exit 2
+fi
+
 FOUND=0
 MISSING=0
 REPORT=""
