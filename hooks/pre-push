@@ -362,6 +362,9 @@ if [[ "$_STAMP_SKIP" != "1" ]]; then
         # without them every push there took the fast path too
         # (private#772, private#1234).
         CODE_PATTERN='\.(rs|swift|kt|java|ts|tsx|js|jsx|css|scss|html|c|cc|cpp|cxx|h|hh|hpp|hxx|m|mm|sh|bash|py|cs|xaml)$|(^|/)hooks/[a-z-]+$'
+        if [[ "$REPO_DIR" == "locales" ]]; then
+            CODE_PATTERN+='|^[^/]+\.json$'
+        fi
         BUILD_PATTERN='(Cargo\.(toml|lock)|package.*\.json|.*\.gradle(\.kts)?|(^|/)(gradle\.lockfile|gradle-wrapper\.(properties|jar)|gradlew(\.bat)?|AndroidManifest\.xml|res/.*\.xml)$|CMakeLists\.txt|.*\.cmake|.*\.csproj|.*\.props|nuget\.config)'
         HAS_CODE=$(echo "$CHANGED_FILES" | grep -E "$CODE_PATTERN" || true)
         HAS_BUILD=$(echo "$CHANGED_FILES" | grep -E "$BUILD_PATTERN" || true)
@@ -1289,6 +1292,21 @@ if [[ "$_STAMP_SKIP" != "1" ]]; then
             exit 1
         }
         time_step "WASM crate" bash "$WASM_CHECK" "$REPO_ROOT"
+
+    elif [[ "$REPO_DIR" == "locales" ]]; then
+        time_step "Strict locale validation" python3 scripts/validate.py --strict
+        locale_python=(python3)
+        # Without jsonschema the schema validator falls back and its tests skip.
+        if ! python3 -c 'import jsonschema' 2>/dev/null; then
+            locale_python=(uv run --no-project --with jsonschema python3)
+            if ! command -v uv >/dev/null 2>&1 || ! "${locale_python[@]}" -c 'import jsonschema'; then
+                echo "FAILED: locales checks require jsonschema. Activate a Python environment with jsonschema installed." >&2
+                exit 1
+            fi
+        fi
+        time_step "Locale schema" "${locale_python[@]}" scripts/validate-schema.py
+        time_step "Validator tests" "${locale_python[@]}" -m unittest discover -s scripts/tests -t scripts/tests -v
+        time_step "Rust key coverage fixture" bash scripts/tests/check-locale-key-coverage-rust.test.sh
 
     elif [[ "$REPO_DIR" == "scripts" ]]; then
         time_step "ShellCheck" shellcheck -S warning scripts/*.sh
