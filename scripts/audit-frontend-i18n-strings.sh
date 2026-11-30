@@ -65,6 +65,7 @@ looks_like_english() {
     [ "${#1}" -ge 2 ] || return 1
     # locale keys contain a dot
     case "$1" in
+        *[[:space:]]*://*|*://*[[:space:]]*) ;;
         *.*) return 1 ;;
     esac
     return 0
@@ -87,9 +88,10 @@ is_linux_qt_infrastructure_string() {
         yyyy*|*yyyy*|*MM-dd*|*hh:mm*) return 0 ;;
         # CSS font-family templates that get truncated by the line matcher
         font-family*|*\\) return 0 ;;
-        # URL schemes and URLs the shell compares links against
-        *"://"*) return 0 ;;
     esac
+    if printf '%s\n' "$1" | grep -Eq '^[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]]*$'; then
+        return 0
+    fi
     # Object-name identifiers: lowercase letters/digits/underscores/hyphens,
     # no spaces. Qt test/a11y handles commonly use either separator.
     if printf '%s' "$1" | grep -Eq '^[a-z_][a-z0-9_-]*$'; then
