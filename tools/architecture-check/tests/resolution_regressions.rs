@@ -3,7 +3,7 @@
 
 use std::fs;
 use tempfile::TempDir;
-use vauchi_architecture_check::{analyze, analyze_with_generated};
+use vauchi_architecture_check::{analyze, analyze_with_generated, policy};
 
 fn fixture(files: &[(&str, &str)]) -> TempDir {
     let root = TempDir::new().unwrap();
@@ -66,6 +66,102 @@ fn c_unwind_exports_are_counted() {
         .apis
         .iter()
         .any(|a| a.ends_with("::domain_operation")));
+}
+
+const VERSION_QUERIES: &str = r#"
+    use std::ffi::c_char;
+    #[unsafe(no_mangle)]
+    pub extern "C" fn vauchi_core_version() -> *const c_char { std::ptr::null() }
+    #[unsafe(no_mangle)]
+    pub extern "C" fn vauchi_contract_version() -> *const c_char { std::ptr::null() }
+"#;
+
+fn version_fixture(source: &str) -> TempDir {
+    fixture(&[
+        ("vauchi-cabi/src/lib.rs", "mod version;"),
+        ("vauchi-cabi/src/version.rs", source),
+    ])
+}
+
+// @internal — ADR-078 item 7 requires both queries before the Command/Event channel opens.
+#[test]
+fn cabi_version_queries_pass_the_gate_with_an_empty_api_baseline() {
+    let root = version_fixture(VERSION_QUERIES);
+    let report = analyze(root.path()).unwrap();
+    let policy = serde_json::from_str(r#"{"schema_version":1,"crates":{"vauchi-cabi":1},"layers":{"vauchi-cabi/lib":0,"vauchi-cabi/version":0},"compatibility_modules":[]}"#).unwrap();
+    let baseline =
+        serde_json::from_str(r#"{"schema_version":1,"exceptions":{},"apis":[]}"#).unwrap();
+    assert_eq!(policy::check(&report, &policy, &baseline), Ok(()));
+}
+
+// @internal — the C ABI owns these names in one module, including its full logical path.
+#[test]
+fn cabi_version_queries_in_another_crate_or_nested_module_are_legacy_apis() {
+    let root = fixture(&[
+        ("vauchi-core/src/lib.rs", "mod version;"),
+        ("vauchi-core/src/version.rs", VERSION_QUERIES),
+        ("vauchi-cabi/src/lib.rs", "mod version { mod nested; }"),
+        ("vauchi-cabi/src/version/nested.rs", VERSION_QUERIES),
+    ]);
+    let apis = analyze(root.path()).unwrap().apis;
+    assert_eq!(apis.len(), 4);
+    for owner in ["vauchi_core::version", "vauchi_cabi::version::nested"] {
+        for name in ["vauchi_core_version", "vauchi_contract_version"] {
+            assert!(apis.contains(&format!("{owner}::cabi::{name}")));
+        }
+    }
+}
+
+// @internal — each change to the export or its signature keeps the C API on the ratchet.
+#[test]
+fn cabi_version_queries_with_a_different_signature_or_export_are_legacy_apis() {
+    for (original, replacement) in [
+        ("version()", "version(arg: u32)"),
+        ("*const c_char", "*mut c_char"),
+        ("*const c_char", "*const u32"),
+        ("use std::ffi::c_char;", "type c_char = u32;"),
+        ("pub extern", "pub unsafe extern"),
+        ("pub extern", "pub(crate) extern"),
+        (r#""C""#, r#""C-unwind""#),
+        ("#[unsafe(no_mangle)]", ""),
+    ] {
+        let root = version_fixture(&VERSION_QUERIES.replace(original, replacement));
+        assert_eq!(
+            analyze(root.path()).unwrap().apis,
+            [
+                "vauchi_cabi::version::cabi::vauchi_core_version".into(),
+                "vauchi_cabi::version::cabi::vauchi_contract_version".into(),
+            ]
+            .into(),
+            "replaced {original:?} with {replacement:?}",
+        );
+    }
+}
+
+// @internal — only API classification changes; the query body still contributes its edges.
+#[test]
+fn cabi_version_queries_preserve_dependency_edges_and_unrelated_c_exports() {
+    let source = VERSION_QUERIES
+        .replace("std::ptr::null()", "crate::other::pointer()")
+        .replace("vauchi_contract_version", "vauchi_other_version");
+    let root = fixture(&[
+        ("vauchi-cabi/src/lib.rs", "mod version; mod other;"),
+        ("vauchi-cabi/src/version.rs", &source),
+        (
+            "vauchi-cabi/src/other.rs",
+            "pub fn pointer() -> *const std::ffi::c_char { std::ptr::null() }",
+        ),
+    ]);
+    let report = analyze(root.path()).unwrap();
+    assert_eq!(
+        report.apis,
+        ["vauchi_cabi::version::cabi::vauchi_other_version".into()].into()
+    );
+    assert!(report
+        .references
+        .iter()
+        .any(|r| r.owner == "vauchi_cabi::version::vauchi_core_version"
+            && r.target == "vauchi-cabi/other"));
 }
 
 // @internal — conditional production exports are part of the production union.
