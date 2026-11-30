@@ -80,6 +80,41 @@ class ScenarioGateTests(unittest.TestCase):
         run = self.empty_gate()
         self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
 
+    def test_comments_do_not_turn_empty_steps_into_real_steps(self):
+        self.step.write_text(EMPTY.replace("{}", "{ /* TODO: private#1448 */\n // later\n }"))
+        run = self.empty_gate()
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("identity.rs::enabled", run.stdout)
+
+    def test_commented_out_steps_and_step_text_in_strings_are_not_definitions(self):
+        self.step.write_text(
+            '// #[then("old")]\n// fn old() {}\n'
+            'const OLD: &str = r##"#[then("old")] fn old() {}"##;\n'
+            '#[then("real")]\nfn real(w: &mut World) { assert_eq!(w.count(), 1); }\n')
+        run = self.empty_gate()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_nested_multiline_attributes_and_invalid_regex_still_count(self):
+        nested = self.steps / "nested"
+        nested.mkdir()
+        self.step.write_text("")
+        (nested / "more.rs").write_text(
+            '#[then(\nregex = r##"[invalid"##\n)]\n'
+            'pub async fn pending(_w: &mut World) {\n}\n')
+        run = self.empty_gate()
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("nested/more.rs::pending", run.stdout)
+
+    def test_missing_or_malformed_empty_baseline_is_an_error(self):
+        for body in (None, "311\n"):
+            with self.subTest(body=body):
+                if body is None:
+                    self.empty_baseline.unlink()
+                else:
+                    self.empty_baseline.write_text(body)
+                run = self.empty_gate("--empty-steps-baseline", self.empty_baseline)
+                self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+
     def test_orphan_annotation_fails_even_with_another_live_proof(self):
         (self.root / "repo" / "deleted.rs").write_text(
             "// @scenario: duress_pin :: Enable duress mode\n")
@@ -91,6 +126,15 @@ class ScenarioGateTests(unittest.TestCase):
     def test_annotation_on_a_live_test_passes(self):
         run = self.run_gate("--require-live-tests")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_comments_cannot_supply_test_attributes_or_declarations(self):
+        for body in ("// #[test]\nfn helper() {}\n",
+                     "/*\n#[test]\nfn deleted() {}\n*/\n",
+                     "#[test]\nconst DELETED: &str = \"fn deleted() {}\";\n"):
+            with self.subTest(body=body):
+                (self.root / "repo" / "test.rs").write_text(LIVE.split("#[test]")[0] + body)
+                run = self.run_gate("--require-live-tests")
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
 
     def test_annotation_before_helper_or_deleted_test_cannot_claim_next_test(self):
         for body in ("fn helper() {}\n#[test]\nfn other() {}\n",
