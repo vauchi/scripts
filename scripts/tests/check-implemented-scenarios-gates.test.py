@@ -167,6 +167,13 @@ class ScenarioGateTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
                 path.unlink()
 
+    def test_namespaced_rstest_is_a_live_test(self):
+        (self.root / "repo" / "test.rs").write_text(
+            LIVE.split("#[test]")[0]
+            + '#[rstest::rstest]\n#[case("enabled")]\nfn enabled(#[case] mode: &str) {}\n')
+        run = self.run_gate("--require-live-tests")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
     def test_planned_orphan_annotations_are_outside_the_live_test_gate(self):
         (self.root / "repo" / "planned.rs").write_text("// @scenario: duress_pin :: Plan only\n")
         run = self.run_gate("--require-live-tests")
