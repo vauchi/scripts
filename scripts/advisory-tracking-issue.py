@@ -15,9 +15,14 @@ response comments instead of opening a second issue. When concurrent
 pipelines did open two, the oldest stays and the others are closed as its
 duplicates. Any API failure fails the run, which reports again next time.
 
+A triage is a comment starting with "Triage:", which the issue asks for. With
+--escalate-to, an issue still without one a day after it opened is escalated
+once: the owner is mentioned on it and priority::medium becomes
+priority::high (ADR-086 item 4).
+
 Usage:
     advisory-tracking-issue.py --audit-json FILE --repository GROUP/PROJECT
-        --pipeline-url URL [--project vauchi/private]
+        --pipeline-url URL [--project vauchi/private] [--escalate-to HANDLE]
 
 Environment: ADVISORY_ISSUE_TOKEN (a token that may write issues in
 --project) and CI_API_V4_URL.
@@ -28,6 +33,7 @@ import argparse
 import json
 import os
 import sys
+from datetime import datetime, timedelta, timezone
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,6 +41,7 @@ from pathlib import Path
 from typing import Callable
 
 LABELS = ["type::chore", "priority::medium"]
+TRIAGE_WINDOW = timedelta(days=1)
 
 
 class GitLabError(RuntimeError):
@@ -87,6 +94,16 @@ class GitLabApi:
         self._call("PUT", f"{self._project(project)}/issues/{iid}",
                    form={"state_event": "close"})
 
+    def issue_notes(self, project: str, iid: int) -> list[dict]:
+        return self._call("GET", f"{self._project(project)}/issues/{iid}/notes",
+                          query={"per_page": 100, "sort": "asc"})
+
+    def update_labels(self, project: str, iid: int, add: list[str],
+                      remove: list[str]) -> None:
+        self._call("PUT", f"{self._project(project)}/issues/{iid}", form={
+            "add_labels": ",".join(add), "remove_labels": ",".join(remove),
+        })
+
 
 def findings(audit: dict) -> list[str]:
     """Every advisory ID the report fails on: vulnerabilities and warnings."""
@@ -100,9 +117,25 @@ def issue_key(advisory_id: str, repository: str) -> str:
     return f"advisory-key: {advisory_id} {repository}"
 
 
+def needs_escalation(gitlab, project: str, issue: dict, now: datetime) -> bool:
+    """Open a day or more, never escalated, and no comment starts with Triage:."""
+    if "priority::high" in issue.get("labels", []):
+        return False
+    opened = datetime.fromisoformat(issue["created_at"].replace("Z", "+00:00"))
+    if now - opened < TRIAGE_WINDOW:
+        return False
+    return not any(
+        not note.get("system") and (note.get("body") or "").lstrip().startswith("Triage:")
+        for note in gitlab.issue_notes(project, issue["iid"])
+    )
+
+
 def report_finding(gitlab, project: str, advisory_id: str, repository: str,
-                   pipeline_url: str) -> str:
-    """Open the finding's issue or comment on it; returns "created" or "commented"."""
+                   pipeline_url: str, escalate_to: str | None = None,
+                   now: datetime | None = None) -> str:
+    """Open the finding's issue, or comment on it and escalate an untriaged one.
+
+    Returns "created", "commented" or "escalated"."""
     key = issue_key(advisory_id, repository)
     marker = f"<!-- {key} -->"
     matching = [issue for issue in gitlab.open_issues(project, key)
@@ -113,7 +146,8 @@ def report_finding(gitlab, project: str, advisory_id: str, repository: str,
             f"{advisory_id} in {repository}",
             f"{marker}\n\n`cargo audit` fails on {advisory_id} in {repository}: "
             f"{pipeline_url}\n\nTriage within one calendar day (ADR-086 item 4): "
-            "record reachability and a proposed disposition here.",
+            "record reachability and a proposed disposition in a comment, and "
+            "start it with `Triage:`.",
             LABELS,
         )
         return "created"
@@ -122,6 +156,15 @@ def report_finding(gitlab, project: str, advisory_id: str, repository: str,
         gitlab.comment(project, duplicate["iid"], f"Duplicate of #{oldest['iid']}")
         gitlab.close(project, duplicate["iid"])
     gitlab.comment(project, oldest["iid"], f"Still failing: {pipeline_url}")
+    if escalate_to and needs_escalation(gitlab, project, oldest,
+                                        now or datetime.now(timezone.utc)):
+        gitlab.comment(
+            project, oldest["iid"],
+            f"@{escalate_to} no `Triage:` comment one day after this finding opened "
+            "(ADR-086 item 4); priority raised to high.",
+        )
+        gitlab.update_labels(project, oldest["iid"], ["priority::high"], ["priority::medium"])
+        return "escalated"
     return "commented"
 
 
@@ -131,6 +174,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repository", required=True)
     parser.add_argument("--pipeline-url", required=True)
     parser.add_argument("--project", default="vauchi/private")
+    parser.add_argument("--escalate-to", default=None,
+                        help="handle to notify when a finding is untriaged after a day")
     args = parser.parse_args(argv)
 
     token = os.environ.get("ADVISORY_ISSUE_TOKEN", "")
@@ -149,7 +194,8 @@ def main(argv: list[str] | None = None) -> int:
     for advisory_id in findings(audit):
         try:
             action = report_finding(gitlab, args.project, advisory_id,
-                                    args.repository, args.pipeline_url)
+                                    args.repository, args.pipeline_url,
+                                    escalate_to=args.escalate_to)
             print(f"{advisory_id}: {action}")
         except GitLabError as error:
             print(f"ERROR: {advisory_id}: {error}", file=sys.stderr)
