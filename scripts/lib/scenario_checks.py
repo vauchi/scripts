@@ -13,14 +13,70 @@ from pathlib import Path
 
 COMMENT_LINE = re.compile(r"^\s*(?://|#(?!\[)|/\*|\*|\*/)")
 STEP_FUNCTION = re.compile(
-    r"#\[(?:given|when|then)\b[^\n]*\]\s*"
-    r"(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?"
-    r"fn\s+(\w+)\s*\([^)]*\)\s*(?:->\s*[^\{]+)?\{\s*\}"
+    r"#\[(?:given|when|then)\b[^]]*\]\s*"
+    r"(?:#\[[^]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?"
+    r"fn\s+(\w+)\s*[^;{]*\{\s*\}"
 )
+
+
+def rust_code(source: str) -> str:
+    """Mask comments and literals while preserving line numbers and nonempty bodies."""
+    out = []
+    index = 0
+    while index < len(source):
+        end = index
+        literal = False
+        if source.startswith("//", index):
+            end = source.find("\n", index)
+            if end == -1:
+                end = len(source)
+        elif source.startswith("/*", index):
+            end, depth = index + 2, 1
+            while end < len(source) and depth:
+                if source.startswith("/*", end):
+                    depth += 1
+                    end += 2
+                elif source.startswith("*/", end):
+                    depth -= 1
+                    end += 2
+                else:
+                    end += 1
+            if depth:
+                raise ValueError("unterminated Rust block comment")
+        elif raw := re.match(r'r(\#*)"', source[index:]):
+            close = '"' + raw.group(1)
+            stop = source.find(close, index + raw.end())
+            if stop == -1:
+                raise ValueError("unterminated Rust raw string")
+            end, literal = stop + len(close), True
+        elif source[index] == '"':
+            end, literal = index + 1, True
+            while end < len(source):
+                if source[end] == "\\":
+                    end += 2
+                elif source[end] == '"':
+                    end += 1
+                    break
+                else:
+                    end += 1
+            else:
+                raise ValueError("unterminated Rust string")
+        elif char := re.match(r"'(?:\\[^\n]|[^'\\\n])'", source[index:]):
+            end, literal = index + char.end(), True
+        if end > index:
+            masked = re.sub(r"[^\n]", " ", source[index:end])
+            out.append("S" + masked[1:] if literal else masked)
+            index = end
+        else:
+            out.append(source[index])
+            index += 1
+    return "".join(out)
 
 
 def annotation_has_test(lines: list[str], index: int, suffix: str) -> bool:
     """Resolve only the adjacent declaration, never a later unrelated test."""
+    if suffix == ".rs":
+        lines = rust_code("\n".join(lines)).splitlines()
     before = index
     while before and (not lines[before - 1].strip()
                       or COMMENT_LINE.match(lines[before - 1])
@@ -77,7 +133,7 @@ def empty_steps(steps_dir: Path) -> set[str]:
         raise ValueError(f"no Rust step files in {steps_dir}")
     return {f"{path.relative_to(steps_dir).as_posix()}::{match.group(1)}"
             for path in paths
-            for match in STEP_FUNCTION.finditer(path.read_text(encoding="utf-8"))}
+            for match in STEP_FUNCTION.finditer(rust_code(path.read_text(encoding="utf-8")))}
 
 
 EMPTY_HEADER = """\
