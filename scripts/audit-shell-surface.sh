@@ -103,7 +103,7 @@ DOMAIN_WORDS='MyInfo|MyCard|Contacts|ContactDetail|ContactEdit|EntryDetail|Group
 IOS_SRC="$WORKSPACE_ROOT/ios/Vauchi"
 MACOS_SRC="$WORKSPACE_ROOT/macos/Vauchi"
 ANDROID_DIR=android-app
-[ -d "$WORKSPACE_ROOT/android-app" ] || [ ! -d "$WORKSPACE_ROOT/android" ] || ANDROID_DIR=android
+[ -d "$WORKSPACE_ROOT/android-app/app" ] || [ ! -d "$WORKSPACE_ROOT/android/app" ] || ANDROID_DIR=android
 ANDROID_UI="$WORKSPACE_ROOT/$ANDROID_DIR/app/src/main/kotlin/app/vauchi/ui"
 ANDROID_SRC="$WORKSPACE_ROOT/$ANDROID_DIR/app/src/main"
 

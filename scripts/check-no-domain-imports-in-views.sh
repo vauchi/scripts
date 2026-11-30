@@ -97,6 +97,7 @@ if [ ! -d "$WORKSPACE_ROOT" ]; then
 fi
 
 ANDROID_APP_ROOT="$WORKSPACE_ROOT/android-app"
+[ -d "$ANDROID_APP_ROOT/app" ] || [ ! -d "$WORKSPACE_ROOT/android/app" ] || ANDROID_APP_ROOT="$WORKSPACE_ROOT/android"
 [ -d "$ANDROID_APP_ROOT" ] || ANDROID_APP_ROOT="$WORKSPACE_ROOT/android"
 ANDROID_UI="$ANDROID_APP_ROOT/app/src/main/kotlin/app/vauchi/ui"
 

@@ -18,6 +18,26 @@ set -euo pipefail
 
 _STAMP_WS_ROOT="${_STAMP_WS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 
+# Resolve Android stamps against the same checkout that the checks use.
+_stamp_repo_dir() {
+    local repo="$1" alternate
+    case "$repo" in
+        android|android-app)
+            if [[ -f "$_STAMP_WS_ROOT/scripts/scripts/resolve-repo.sh" ]]; then
+                (cd "$_STAMP_WS_ROOT" && source scripts/scripts/resolve-repo.sh && repo_dir "$repo")
+                return $?
+            fi
+            alternate=android
+            [[ "$repo" != android ]] || alternate=android-app
+            if [[ ! -e "$_STAMP_WS_ROOT/$repo/.git" && -e "$_STAMP_WS_ROOT/$alternate/.git" ]]; then
+                printf '%s\n' "$_STAMP_WS_ROOT/$alternate"
+                return 0
+            fi
+            ;;
+    esac
+    printf '%s\n' "$_STAMP_WS_ROOT/$repo"
+}
+
 # Returns the stamp file path for a repo name.
 stamp_file() {
     local repo="${1:?stamp_file requires a repo name}"
@@ -25,7 +45,9 @@ stamp_file() {
         core|cli|tui|cli-display|tui-display|relay|e2e)
             echo "$_STAMP_WS_ROOT/$repo/target/.checks-passed" ;;
         android|android-app)
-            echo "$_STAMP_WS_ROOT/$repo/.gradle/.checks-passed" ;;
+            local directory
+            directory=$(_stamp_repo_dir "$repo") || return 1
+            echo "$directory/.gradle/.checks-passed" ;;
         ios)
             echo "$_STAMP_WS_ROOT/ios/.build/.checks-passed" ;;
         linux-gtk|linux-qt|gtk-display|qt-display|macos|windows|windows-app)
@@ -41,7 +63,7 @@ stamp_file() {
 stamp_write() {
     local repo="${1:?stamp_write requires a repo name}"
     local dir
-    dir="$_STAMP_WS_ROOT/$repo"
+    dir=$(_stamp_repo_dir "$repo") || return 1
 
     local sf
     sf=$(stamp_file "$repo") || return 0
@@ -58,7 +80,7 @@ stamp_write() {
 stamp_valid() {
     local repo="${1:?stamp_valid requires a repo name}"
     local dir
-    dir="$_STAMP_WS_ROOT/$repo"
+    dir=$(_stamp_repo_dir "$repo") || return 1
 
     local sf
     sf=$(stamp_file "$repo") || return 1

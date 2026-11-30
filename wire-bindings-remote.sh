@@ -48,6 +48,18 @@ if $WIRE_ALL; then
     WIRE_ANDROID=true
 fi
 
+if $WIRE_ANDROID && [[ "${ANDROID_DIR+x}" == x ]]; then
+    : "${ANDROID_DIR:?ANDROID_DIR must not be empty}"
+    case "$ANDROID_DIR" in
+        /*|[A-Za-z]:/*) ;;
+        *) ANDROID_DIR="$WORKSPACE_ROOT/$ANDROID_DIR" ;;
+    esac
+    if [[ ! -e "$ANDROID_DIR/.git" || ! -f "$ANDROID_DIR/app/build.gradle.kts" ]]; then
+        printf '%s\n' 'ANDROID_DIR must name an Android checkout with .git and app/build.gradle.kts' >&2
+        exit 1
+    fi
+fi
+
 # ── iOS ──────────────────────────────────────────────────────────────
 
 unwire_ios() {

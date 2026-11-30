@@ -123,7 +123,7 @@ app_pref_callers() {
 
 # ── per-repo frontend source roots ────────────────────────────────────
 ANDROID_DIR=android-app
-[ -d "$WORKSPACE_ROOT/android-app" ] || [ ! -d "$WORKSPACE_ROOT/android" ] || ANDROID_DIR=android
+[ -d "$WORKSPACE_ROOT/android-app/app" ] || [ ! -d "$WORKSPACE_ROOT/android/app" ] || ANDROID_DIR=android
 callers_android=$(app_pref_callers "$WORKSPACE_ROOT/$ANDROID_DIR/app/src/main")
 callers_ios=$(app_pref_callers "$WORKSPACE_ROOT/ios/Vauchi")
 # cli and tui become cli-display and tui-display (private#1233); a

@@ -44,6 +44,37 @@ class AndroidToolCheckoutTests(unittest.TestCase):
                 self.assertEqual(result.stdout.splitlines(),
                                  [str(self.base / name / '.gradle/.checks-passed'), name])
 
+    def test_stamps_follow_the_resolved_checkout_and_never_create_a_second_directory(self):
+        for registry in ('android', 'android-app'):
+            for checkout in ('android', 'android-app'):
+                with self.subTest(registry=registry, checkout=checkout), tempfile.TemporaryDirectory() as scratch:
+                    root = Path(scratch)
+                    self.write(root / 'CLAUDE.md', '')
+                    for name in ('resolve-repo.sh', 'lib/repo-registry.py'):
+                        target = root / 'scripts/scripts' / name
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(SCRIPTS / name, target)
+                    self.write(root / 'repos.toml',
+                               f'[[repo]]\nname = "{registry}"\npath = "{registry}"\ntoolchain = "gradle"\n')
+                    app = root / checkout
+                    app.mkdir()
+                    subprocess.run(['git', 'init', '-q', str(app)], check=True)
+                    subprocess.run(['git', '-C', str(app), '-c', 'user.name=Fixture',
+                                    '-c', 'user.email=fixture@example.invalid', 'commit', '-q',
+                                    '--allow-empty', '-m', 'fixture'], check=True)
+                    result = subprocess.run(
+                        ['bash', '-c', 'source "$1"; stamp_write android-app; '
+                         'stamp_file android-app; stamp_valid android-app', '_', str(SCRIPTS / 'stamp.sh')],
+                        cwd=root, env={**os.environ, '_STAMP_WS_ROOT': str(root)},
+                        capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    stamp = app / '.gradle/.checks-passed'
+                    self.assertEqual(result.stdout.strip(), str(stamp))
+                    head = subprocess.check_output(['git', '-C', str(app), 'rev-parse', 'HEAD'], text=True)
+                    self.assertEqual(stamp.read_text(), head)
+                    alternate = root / ('android' if checkout == 'android-app' else 'android-app')
+                    self.assertFalse(alternate.exists())
+
     def test_gallery_collects_both_checkout_names_without_renaming_output(self):
         for name in ('android-app', 'android'):
             with self.subTest(checkout=name):

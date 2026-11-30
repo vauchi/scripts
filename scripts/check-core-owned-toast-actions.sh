@@ -83,6 +83,7 @@ check_core() {
 
 check_android() {
     local android_dir=android-app
+    [ -d "$ROOT/android-app/app" ] || [ ! -d "$ROOT/android/app" ] || android_dir=android
     [ -d "$ROOT/$android_dir" ] || android_dir=android
     [ -d "$ROOT/$android_dir" ] || return 0
     model="$android_dir/app/src/main/kotlin/app/vauchi/ui/coreui/Models.kt"

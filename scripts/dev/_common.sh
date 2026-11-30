@@ -36,6 +36,11 @@ if [ "${ANDROID_DIR+x}" != x ]; then
     ANDROID_DIR="$PROJECT_ROOT/android-app"
     [ -d "$ANDROID_DIR" ] || [ ! -d "$PROJECT_ROOT/android" ] || ANDROID_DIR="$PROJECT_ROOT/android"
 fi
+: "${ANDROID_DIR:?ANDROID_DIR must not be empty}"
+case "$ANDROID_DIR" in
+    /*|[A-Za-z]:/*) ;;
+    *) ANDROID_DIR="$PROJECT_ROOT/$ANDROID_DIR" ;;
+esac
 export ANDROID_DIR
 export IOS_DIR="$PROJECT_ROOT/ios"
 

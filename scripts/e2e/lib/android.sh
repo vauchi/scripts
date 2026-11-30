@@ -261,7 +261,7 @@ android_reset() {
 # Find APK file
 # shellcheck disable=SC2120 # Called from orchestrate.sh which sources this file
 android_find_apk() {
-    local apk_path android_dir
+    local apk_path android_dir apk_candidates apk_count
     if [ "$#" -gt 0 ]; then
         apk_path="$1"
     elif [ -n "${_E2E_DEFAULT_ANDROID_APK_PATH:-}" ] && \
@@ -271,7 +271,14 @@ android_find_apk() {
         [ -d "$android_dir" ] || return 1
         apk_path="$android_dir/app/build/outputs/apk/debug/app-debug.apk"
         if [ ! -f "$apk_path" ]; then
-            apk_path=$(find "$android_dir" -type f -name "*.apk" -path "*/debug/*" 2>/dev/null | head -1) || return 1
+            apk_candidates=$(find "$android_dir" -type f -name "*.apk" -path "*/debug/*" 2>/dev/null) || return 1
+            [ -n "$apk_candidates" ] || return 1
+            apk_count=$(printf '%s\n' "$apk_candidates" | wc -l | tr -d ' ')
+            if [ "$apk_count" -ne 1 ]; then
+                printf '%s\n' 'Multiple debug APKs found; set ANDROID_APK_PATH explicitly.' >&2
+                return 1
+            fi
+            apk_path="$apk_candidates"
         fi
     else
         apk_path="${ANDROID_APK_PATH:-}"

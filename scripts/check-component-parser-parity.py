@@ -256,7 +256,11 @@ def in_workspace(root: Path, rel: str) -> Path:
         independent = independent_android_source(root, rel)
         if independent is not None:
             return independent
-        app = root / ("android-app" if (root / "android-app").is_dir() else "android")
+        app = root / "android-app"
+        if not (app / "app").is_dir() and (root / "android/app").is_dir():
+            app = root / "android"
+        elif not app.is_dir():
+            app = root / "android"
         library = app / "display"
         settings = app / "settings.gradle.kts"
         text = re.sub(r"//.*$", "", settings.read_text(encoding="utf-8"), flags=re.M) if settings.is_file() else ""
@@ -264,7 +268,10 @@ def in_workspace(root: Path, rel: str) -> Path:
             return library / rel.removeprefix("android/app/")
     head, _, tail = rel.partition("/")
     renamed = RENAMED_DIRS.get(head)
-    if renamed and (root / renamed).is_dir():
+    if renamed and (root / renamed).is_dir() and (
+        head != "android" or (root / renamed / "app").is_dir()
+        or not (root / "android/app").is_dir()
+    ):
         return root / renamed / tail if tail else root / renamed
     return root / rel
 

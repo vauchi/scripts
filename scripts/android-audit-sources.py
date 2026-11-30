@@ -66,8 +66,10 @@ def module_sources(module, exclusions):
 def select_sources(workspace, app_scope, exclusions):
     if not workspace.is_dir():
         raise ValueError(f"workspace is not a directory: {workspace}")
-    app = next((candidate for candidate in (workspace / "android-app", workspace / "android")
-                if candidate.is_dir()), None)
+    candidates = (workspace / "android-app", workspace / "android")
+    app = next((candidate for candidate in candidates if (candidate / "app").is_dir()), None)
+    if app is None:
+        app = next((candidate for candidate in candidates if candidate.is_dir()), None)
     if app is None and (workspace / "app").is_dir():
         app = workspace
     settings = (app or workspace) / "settings.gradle.kts"

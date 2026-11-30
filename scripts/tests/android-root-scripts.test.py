@@ -37,9 +37,9 @@ class AndroidRootScriptsTests(unittest.TestCase):
         self.write(f'{name}/app/src/main/jniLibs/arm64-v8a/fixture.so', 'native fixture')
         self.write(f'{name}/app/src/local-bindings/kotlin/uniffi/fixture.kt', 'bindings fixture')
 
-    def run_script(self, name, *args, env=None):
+    def run_script(self, name, *args, env=None, cwd=None):
         return subprocess.run(['bash', str(self.root / 'scripts' / name), *args],
-                              cwd=self.root.parent, env=env or self.env,
+                              cwd=cwd or self.root.parent, env=env or self.env,
                               capture_output=True, text=True, timeout=30)
 
     def test_local_wiring_checks_both_checkout_layouts(self):
@@ -122,6 +122,45 @@ class AndroidRootScriptsTests(unittest.TestCase):
         bad = self.run_script('clean.sh', env={**self.env, 'ANDROID_DIR': ''})
         self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
         self.assertEqual(cache.read_text(), 'retained')
+
+
+    def test_relative_overrides_are_rooted_at_workspace_from_unrelated_cwd(self):
+        self.checkout('custom application')
+        unrelated = self.root / 'elsewhere'
+        self.checkout('elsewhere/custom application')
+        sentinel = self.write('elsewhere/custom application/.gradle/keep', 'unrelated artifact')
+        selected = self.write('custom application/.gradle/cache', 'selected artifact')
+        for script, args in (('clean.sh', ()), ('wire-bindings-local.sh', ('--android',)),
+                             ('wire-bindings-remote.sh', ('--android',))):
+            with self.subTest(script=script):
+                result = self.run_script(script, *args, cwd=unrelated,
+                                         env={**self.env, 'ANDROID_DIR': 'custom application'})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(str(self.root / 'custom application'), result.stdout)
+                self.assertEqual(sentinel.read_text(), 'unrelated artifact')
+        self.assertEqual(selected.exists(), False)
+
+    def test_invalid_override_identity_is_rejected_before_any_mutation(self):
+        unrelated = self.root / 'elsewhere'
+        unrelated.mkdir()
+        for identity in ('missing-git', 'missing-gradle', 'missing-both'):
+            target = self.root / identity
+            cache = self.write(f'{identity}/.gradle/cache', 'invalid target retained')
+            if identity == 'missing-git':
+                self.write(f'{identity}/app/build.gradle.kts', 'val useLocalBindings = true\n')
+            if identity == 'missing-gradle':
+                self.write(f'{identity}/.git', 'fixture identity')
+            for script in ('clean.sh', 'wire-bindings-local.sh', 'wire-bindings-remote.sh'):
+                with self.subTest(identity=identity, script=script):
+                    ios = self.write('ios/Vauchi.xcworkspace/keep', 'ios retained')
+                    rust = self.write('code/target/keep', 'rust retained')
+                    result = self.run_script(script, cwd=unrelated,
+                                             env={**self.env, 'ANDROID_DIR': str(target)})
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn('ANDROID_DIR', result.stdout + result.stderr)
+                    self.assertEqual(cache.read_text(), 'invalid target retained')
+                    self.assertEqual(ios.read_text(), 'ios retained')
+                    self.assertEqual(rust.read_text(), 'rust retained')
 
 
 if __name__ == '__main__':

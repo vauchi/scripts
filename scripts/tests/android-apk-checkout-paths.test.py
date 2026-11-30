@@ -40,11 +40,11 @@ class AndroidApkCheckoutTests(unittest.TestCase):
             '_', str(self.e2e), *args,
         ], env=env or self.env, capture_output=True, text=True, timeout=30)
 
-    def dev_directory(self, env=None):
+    def dev_directory(self, env=None, cwd=None):
         return subprocess.run([
             'bash', '-c', 'source "$1"; printf "%s\\n" "$ANDROID_DIR" "$ANDROID_CACHE_DIR"',
             '_', str(self.root / 'scripts/scripts/dev/_common.sh'),
-        ], env=env or self.env, capture_output=True, text=True, timeout=30)
+        ], env=env or self.env, cwd=cwd, capture_output=True, text=True, timeout=30)
 
     def test_dev_directory_prefers_canonical_checkout_and_preserves_cache_namespace(self):
         (self.root / 'android-app').mkdir()
@@ -141,6 +141,35 @@ class AndroidApkCheckoutTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertEqual(result.stdout, '')
                 (self.root / name).rmdir()
+
+
+    def test_dev_directory_rejects_an_explicit_empty_override(self):
+        result = self.dev_directory(env={**self.env, 'ANDROID_DIR': ''})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('ANDROID_DIR', result.stderr)
+
+    def test_dev_relative_override_is_rooted_at_the_project(self):
+        unrelated = self.root / 'elsewhere'
+        unrelated.mkdir()
+        result = self.dev_directory(env={**self.env, 'ANDROID_DIR': 'custom application'}, cwd=unrelated)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[0], str(self.root / 'custom application'))
+
+    def test_finder_rejects_multiple_fallback_debug_apks(self):
+        self.apk('android-app/app/build/outputs/apk/one/debug/one.apk')
+        self.apk('android-app/app/build/outputs/apk/two/debug/two.apk')
+        result = self.find_apk()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, '')
+        self.assertIn('multiple', result.stderr.lower())
+
+    def test_exact_default_apk_wins_over_multiple_other_debug_apks(self):
+        target = self.apk(f'android-app/{DEBUG_APK}')
+        self.apk('android-app/app/build/outputs/apk/one/debug/one.apk')
+        self.apk('android-app/app/build/outputs/apk/two/debug/two.apk')
+        result = self.find_apk()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), str(target))
 
 
 if __name__ == '__main__':

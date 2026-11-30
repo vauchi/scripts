@@ -7,7 +7,14 @@ set -euo pipefail
 WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ "${ANDROID_DIR+x}" == x ]]; then
     : "${ANDROID_DIR:?ANDROID_DIR must not be empty}"
-    ANDROID_CHECKOUT="$ANDROID_DIR"
+    case "$ANDROID_DIR" in
+        /*|[A-Za-z]:/*) ANDROID_CHECKOUT="$ANDROID_DIR" ;;
+        *) ANDROID_CHECKOUT="$WORKSPACE_ROOT/$ANDROID_DIR" ;;
+    esac
+    if [[ ! -e "$ANDROID_CHECKOUT/.git" || ! -f "$ANDROID_CHECKOUT/app/build.gradle.kts" ]]; then
+        printf '%s\n' 'ANDROID_DIR must name an Android checkout with .git and app/build.gradle.kts' >&2
+        exit 1
+    fi
 else
     ANDROID_CHECKOUT=$(cd "$WORKSPACE_ROOT" && source scripts/scripts/resolve-repo.sh && repo_dir android-app)
 fi
