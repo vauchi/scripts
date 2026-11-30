@@ -138,6 +138,21 @@ fn cabi_version_queries_with_a_different_signature_or_export_are_legacy_apis() {
     }
 }
 
+// @internal — export_name overrides no_mangle even when the Rust name is canonical.
+#[test]
+fn cabi_version_queries_with_a_renamed_linker_symbol_stay_on_the_ratchet() {
+    let source = VERSION_QUERIES.replacen(
+        "pub extern",
+        r#"#[unsafe(export_name = "other_entrypoint")] pub extern"#,
+        1,
+    );
+    let root = version_fixture(&source);
+    assert_eq!(
+        analyze(root.path()).unwrap().apis,
+        ["vauchi_cabi::version::cabi::vauchi_core_version".into()].into(),
+    );
+}
+
 // @internal — only API classification changes; the query body still contributes its edges.
 #[test]
 fn cabi_version_queries_preserve_dependency_edges_and_unrelated_c_exports() {

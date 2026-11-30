@@ -131,6 +131,36 @@ pub(crate) fn module_path(attrs: &[Attribute]) -> Result<Option<String>, String>
     Ok(None)
 }
 
+// ADR-078 item 7 gives the app two C exports to check the linked versions at startup.
+pub(crate) fn canonical_version_query(
+    scope: &str,
+    function: &syn::ItemFn,
+    module_items: &[Item],
+) -> bool {
+    let name = &function.sig.ident;
+    if scope != "vauchi_cabi::version"
+        || !(name == "vauchi_core_version" || name == "vauchi_contract_version")
+        || !matches!(function.vis, syn::Visibility::Public(_))
+    {
+        return false;
+    }
+
+    let signature: syn::Signature = syn::parse_quote!(extern "C" fn #name() -> *const c_char);
+    let export: Attribute = syn::parse_quote!(#[unsafe(no_mangle)]);
+    let char_import: syn::ItemUse = syn::parse_quote!(
+        use std::ffi::c_char;
+    );
+    function.sig == signature
+        && function
+            .attrs
+            .iter()
+            .filter(|attr| !attr.path().is_ident("doc"))
+            .eq([&export])
+        && module_items
+            .iter()
+            .any(|item| matches!(item, Item::Use(u) if u == &char_import))
+}
+
 pub(crate) fn uniffi_export(attrs: &[Attribute]) -> bool {
     fn exported(meta: &Meta) -> bool {
         if meta

@@ -240,12 +240,12 @@ impl Index {
             if let Some(error) = visitor.error {
                 return Err(error);
             }
-            self.exported_api(scope, item);
+            self.exported_api(scope, item, items);
         }
         Ok(())
     }
 
-    fn exported_api(&mut self, scope: &str, item: &Item) {
+    fn exported_api(&mut self, scope: &str, item: &Item, module_items: &[Item]) {
         match item {
             Item::Enum(e) if e.ident == "DomainCommand" || e.ident == "DomainCommandResult" => {
                 for variant in &e.variants {
@@ -259,7 +259,8 @@ impl Index {
                     .abi
                     .as_ref()
                     .and_then(|a| a.name.as_ref())
-                    .is_some_and(|n| matches!(n.value().as_str(), "C" | "C-unwind")) =>
+                    .is_some_and(|n| matches!(n.value().as_str(), "C" | "C-unwind"))
+                    && !syntax::canonical_version_query(scope, f, module_items) =>
             {
                 self.report
                     .apis
