@@ -3,11 +3,13 @@
 
 use crate::collect::CRATES;
 
-/// Workspace members that exist only for other crates' tests. They call
-/// test-only APIs (`testing` features), which this production analysis
+/// Workspace members that exist only for tests. They call test-only APIs
+/// (`testing` features) or hold only tests, which this production analysis
 /// cannot resolve, so they are not scanned; instead no crate may depend on
-/// them outside dev-dependencies (vauchi/private#1230).
-const TEST_ONLY_CRATES: &[&str] = &["vauchi-core-testkit"];
+/// them outside dev-dependencies (vauchi/private#1230). `sync-build-modes`
+/// tests a Core build without notice-core, which the testkit's features
+/// would hide inside the workspace run (vauchi/private#1375).
+const TEST_ONLY_CRATES: &[&str] = &["vauchi-core-testkit", "sync-build-modes"];
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
