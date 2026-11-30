@@ -25,6 +25,17 @@ Usage:
 With --dangling-baseline, an @scenario annotation naming no scenario at
 all (any tag) fails unless that shrink-only list holds it (#620).
 
+With --require-live-tests, every annotation naming an @implemented scenario
+must adjoin a test declaration. Common Rust, Swift, Kotlin, C#, Python,
+JavaScript/TypeScript, C++ and shell test syntax is recognized. File-level
+annotations must move beside their test. This checks source declarations,
+not whether the test compiles, runs, or proves the scenario.
+
+With --fail-on-empty-steps --steps DIR, Rust cucumber step functions with
+empty or comment-only bodies fail unless listed as relative-file::function
+in --empty-steps-baseline FILE. --strict rejects stale entries. The first
+--write-baseline initializes that file; subsequent writes only shrink it.
+
 With --added-since, only the annotations the lines added between BASE_SHA
 and HEAD of one repository carry are checked, and each must name a
 scenario (any tag): the gate a core or relay merge request runs against
@@ -117,10 +128,11 @@ def annotated_scenarios(repos: list[Path], live_implemented=None, orphans=None) 
                     if match:
                         parsed = parse_annotation(match.group(1))
                         if parsed:
-                            found.add(parsed)
                             if (live_implemented is not None and parsed in live_implemented
                                     and not annotation_has_test(code_lines, index, path.suffix)):
                                 orphans.append(f"{path}:{index + 1}: {live_implemented[parsed]}")
+                            else:
+                                found.add(parsed)
     return found
 
 
@@ -272,6 +284,8 @@ def main() -> int:
         print(f"{len(orphans)} @implemented annotation(s) without a live test declaration:")
         for site in sorted(orphans):
             print(f"  {site}")
+    if args.write_baseline and (orphans or empty_result):
+        return 1
     untested = {key: shown for key, shown in implemented.items() if key not in annotated}
 
     scenarios = every_scenario(args.features)

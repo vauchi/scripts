@@ -65,6 +65,11 @@ class ScenarioGateTests(unittest.TestCase):
     def test_write_baseline_then_check_passes(self):
         run = self.empty_gate("--empty-steps-baseline", self.empty_baseline, "--write-baseline")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        entries = [line for line in self.empty_baseline.read_text().splitlines()
+                   if line and not line.startswith("#")]
+        self.assertEqual(entries, ["identity.rs::enabled"])
+        run = self.empty_gate("--empty-steps-baseline", self.empty_baseline, "--strict")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     def test_writing_an_existing_baseline_cannot_admit_a_new_empty_step(self):
         self.step.write_text(EMPTY.replace("enabled(_w", "another(_w"))
@@ -72,11 +77,6 @@ class ScenarioGateTests(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn("identity.rs::another", run.stdout)
         self.assertEqual(self.empty_baseline.read_text(), "identity.rs::enabled\n")
-        entries = [line for line in self.empty_baseline.read_text().splitlines()
-                   if line and not line.startswith("#")]
-        self.assertEqual(entries, ["identity.rs::enabled"])
-        run = self.empty_gate("--empty-steps-baseline", self.empty_baseline, "--strict")
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     def test_missing_steps_directory_is_an_error(self):
         run = self.run_gate("--fail-on-empty-steps", "--steps", self.root / "missing")

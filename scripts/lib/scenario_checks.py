@@ -147,17 +147,18 @@ EMPTY_HEADER = """\
 def check_empty_steps(args) -> int:
     empty = empty_steps(args.steps)
     path = args.empty_steps_baseline
-    if args.write_baseline and path:
-        path.write_text(EMPTY_HEADER + "".join(f"{name}\n" for name in sorted(empty)),
-                        encoding="utf-8")
-        print(f"Wrote {len(empty)} empty step functions to {path}")
-        return 0
     baseline = set()
-    if path:
+    initializing = args.write_baseline and path and not path.exists()
+    if path and not initializing:
         baseline = {line.strip() for line in path.read_text(encoding="utf-8").splitlines()
                     if line.strip() and not line.lstrip().startswith("#")}
         if any("::" not in name for name in baseline):
             raise ValueError(f"invalid empty-step baseline entry in {path}")
+    if args.write_baseline and path and (initializing or not empty - baseline):
+        path.write_text(EMPTY_HEADER + "".join(f"{name}\n" for name in sorted(empty)),
+                        encoding="utf-8")
+        print(f"Wrote {len(empty)} empty step functions to {path}")
+        return 0
     print(f"{len(empty)} empty step function(s); {len(baseline)} in the empty-step baseline")
     for name in sorted(empty - baseline):
         print(f"  EMPTY: {name}")
