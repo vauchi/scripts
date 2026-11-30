@@ -65,6 +65,13 @@ class ScenarioGateTests(unittest.TestCase):
     def test_write_baseline_then_check_passes(self):
         run = self.empty_gate("--empty-steps-baseline", self.empty_baseline, "--write-baseline")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_writing_an_existing_baseline_cannot_admit_a_new_empty_step(self):
+        self.step.write_text(EMPTY.replace("enabled(_w", "another(_w"))
+        run = self.empty_gate("--empty-steps-baseline", self.empty_baseline, "--write-baseline")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("identity.rs::another", run.stdout)
+        self.assertEqual(self.empty_baseline.read_text(), "identity.rs::enabled\n")
         entries = [line for line in self.empty_baseline.read_text().splitlines()
                    if line and not line.startswith("#")]
         self.assertEqual(entries, ["identity.rs::enabled"])
@@ -126,6 +133,12 @@ class ScenarioGateTests(unittest.TestCase):
     def test_annotation_on_a_live_test_passes(self):
         run = self.run_gate("--require-live-tests")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_an_orphan_is_not_reported_as_a_test(self):
+        (self.root / "repo" / "test.rs").write_text(LIVE.split("#[test]")[0])
+        run = self.run_gate("--require-live-tests")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("0 of 2 @implemented scenarios have a test", run.stdout)
 
     def test_comments_cannot_supply_test_attributes_or_declarations(self):
         for body in ("// #[test]\nfn helper() {}\n",
