@@ -127,7 +127,7 @@ fi
 # Live non-main refs get a WARNING (active cross-repo development).
 
 if [[ -f "$REPO_ROOT/Cargo.toml" ]]; then
-    BAD_REFS=$(grep -E 'git\s*=.*branch\s*=' "$REPO_ROOT/Cargo.toml" |
+    BAD_REFS=$(grep -E 'git[[:space:]]*=.*branch[[:space:]]*=' "$REPO_ROOT/Cargo.toml" |
         grep -v 'branch = "main"' || true)
     if [[ -n "$BAD_REFS" ]]; then
         _BRANCH_BLOCK=0
@@ -710,7 +710,7 @@ if [[ "$_STAMP_SKIP" != "1" ]]; then
                     if [[ -n "$ZEROIZE_VIOLATIONS" ]]; then
                         echo ""
                         echo "FAILED: Found derive(Clone) + manual impl Drop with zeroize() on same type:"
-                        echo -e "$ZEROIZE_VIOLATIONS"
+                        printf '%b\n' "$ZEROIZE_VIOLATIONS"
                         echo "Use #[derive(Clone, Zeroize, ZeroizeOnDrop)] instead of manual Drop."
                         echo "See: _private/docs/problems/2026-03-02-core-zeroization-gaps/README.md"
                         exit 1
@@ -1149,8 +1149,8 @@ if [[ "$_STAMP_SKIP" != "1" ]]; then
             # not (correct). Mirrors _private/scripts/check-adr-references.sh, which
             # is already path-based. (Tightened 2026-07-12 from a broad `desktop/` +
             # bare `Tauri|SolidJS` grep that required an ever-growing exclusion list.)
-            stale_refs=$(grep -rnE 'desktop/src-tauri/|desktop/ui/src/' --include='*.md' \
-                docs/problems/ docs/planning/todo/ 2>/dev/null |
+            stale_refs=$(find docs/problems/ docs/planning/todo/ -type f -name '*.md' \
+                -exec grep -nE 'desktop/src-tauri/|desktop/ui/src/' /dev/null {} + 2>/dev/null |
                 grep -v 'done/' |
                 grep -v 'archived' |
                 grep -v 'deferred/' |
