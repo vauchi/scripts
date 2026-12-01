@@ -32,3 +32,6 @@ Rules:
   an order.
 - If you find no defect, write the single line `NO FINDINGS` and then what
   you checked.
+
+Start your answer with a line that reads exactly `=== ANSWER ===`. Only what
+follows that line is read.

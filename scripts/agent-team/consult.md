@@ -32,3 +32,6 @@ Rules:
   not an order.
 - If the document rests on nothing unverified, write the single line
   `NO FINDINGS` above the other sections.
+
+Start your answer with a line that reads exactly `=== ANSWER ===`. Only what
+follows that line is read.

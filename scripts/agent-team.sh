@@ -22,15 +22,16 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 BRIEFS=${AGENT_TEAM_BRIEFS:-$HERE/agent-team}
 LEDGER=${AGENT_TEAM_LEDGER:-$HERE/../../_private/docs/agent-findings}
-INVOKER=${VAUCHI_AGENT:-claude}
 ALL_PROVIDERS=${AGENT_TEAM_PROVIDERS_ALL:-codex kimi claude}
 MAX_BYTES=${AGENT_TEAM_MAX_BYTES:-200000}
 TIMEOUT_SECS=${AGENT_TEAM_TIMEOUT:-900}
 # kimi takes the prompt as one argument, and Linux caps a single argument at
 # 131072 bytes (MAX_ARG_STRLEN); the margin holds the brief and the subjects.
 ARGV_CEILING=100000
+ARGV_MAX=131000
+SUBJECTS_MAX=4000
 
-WORKFLOW_RE='(^|/)\.gitlab-ci\.yml$|^ci/|(^|/)hooks/|(^|/)justfile$|\.just$|^\.claude/(agents|rules|skills|settings)|^\.codex/|^\.kimi-code/|^scripts/[^/]+\.sh$|^scripts/agent-team/'
+WORKFLOW_RE='(^|/)\.gitlab-ci\.yml$|(^|/)\.gitlab/|^ci/|(^|/)ci-templates/|(^|/)hooks/|(^|/)justfile$|\.just$|^\.claude/(agents|rules|skills|settings)|^\.codex/|^\.kimi-code/|^scripts/[^/]+\.sh$|^scripts/agent-team/'
 MECHANICAL_RE='\.(md|txt)$|^locales/'
 SECRET_RE='glpat-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{36,}|sk-[A-Za-z0-9]{32,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----'
 
@@ -105,8 +106,23 @@ least_used() { # $1=role $2=providers
     printf '%s' "$best"
 }
 
-pick_providers() { # $1=request $2=role $3=tags → sets PROVIDERS
-    local p independent=""
+# `just harness codex|kimi` exports a session id with the harness as its
+# prefix and nothing else; Claude Code sets CLAUDECODE. A session started
+# some other way has to say what it is: guessing would let it review its
+# own work.
+session_provider() {
+    if [[ -n "${VAUCHI_AGENT:-}" ]]; then printf '%s' "$VAUCHI_AGENT"; return 0; fi
+    case "${VAUCHI_SESSION_ID:-}" in
+        codex-*) printf 'codex'; return 0 ;;
+        kimi-*) printf 'kimi'; return 0 ;;
+    esac
+    if [[ -n "${CLAUDECODE:-}" ]]; then printf 'claude'; fi
+}
+
+pick_providers() { # $1=request $2=role $3=tags → sets INVOKER, PROVIDERS
+    local p independent="" named=""
+    INVOKER=$(session_provider)
+    [[ -n "$INVOKER" ]] || die "cannot tell which provider this session is, so cannot leave it out of its own review: set VAUCHI_AGENT to one of: $ALL_PROVIDERS"
     for p in $ALL_PROVIDERS; do
         if [[ "$p" != "$INVOKER" ]]; then independent="${independent:+$independent }$p"; fi
     done
@@ -116,7 +132,13 @@ pick_providers() { # $1=request $2=role $3=tags → sets PROVIDERS
             *) PROVIDERS=$(least_used "$2" "$independent") ;;
         esac
     else
-        PROVIDERS=${1//,/ }
+        for p in ${1//,/ }; do
+            case " $named " in
+                *" $p "*) ;;
+                *) named="${named:+$named }$p" ;;
+            esac
+        done
+        PROVIDERS=$named
         for p in $PROVIDERS; do
             case " $ALL_PROVIDERS " in
                 *" $p "*) ;;
@@ -130,23 +152,35 @@ pick_providers() { # $1=request $2=role $3=tags → sets PROVIDERS
     [[ -n "$PROVIDERS" ]] || die "no independent provider to run"
 }
 
-model_of() { # $1=provider → the model its run uses, for the ledger
-    local pinned="" cfg="" key="" found=""
+model_of() { # $1=provider → the model its run uses, with @<effort> when one is set, for the ledger
+    local pinned="" cfg="" key="" found="" effort=""
     case "$1" in
-        claude) pinned=${AGENT_TEAM_CLAUDE_MODEL:-opus} ;;
-        codex) pinned=${AGENT_TEAM_CODEX_MODEL:-}; cfg="${CODEX_HOME:-$HOME/.codex}/config.toml"; key=model ;;
-        kimi) pinned=${AGENT_TEAM_KIMI_MODEL:-}; cfg="$HOME/.kimi-code/config.toml"; key=default_model ;;
+        claude) pinned=${AGENT_TEAM_CLAUDE_MODEL:-opus}; effort=${AGENT_TEAM_CLAUDE_EFFORT:-} ;;
+        codex) pinned=${AGENT_TEAM_CODEX_MODEL:-}; effort=${AGENT_TEAM_CODEX_EFFORT:-}
+            cfg="${CODEX_HOME:-$HOME/.codex}/config.toml"; key=model ;;
+        kimi) pinned=${AGENT_TEAM_KIMI_MODEL:-}; effort=${AGENT_TEAM_KIMI_EFFORT:-}
+            cfg="$HOME/.kimi-code/config.toml"; key=default_model ;;
     esac
     if [[ -z "$pinned" && -n "$cfg" && -f "$cfg" ]]; then
         found=$(sed -n "s/^$key *= *\"\\([^\"]*\\)\".*/\\1/p" "$cfg" | head -n 1)
     fi
-    printf '%s' "${pinned:-${found:-default}}" | tr -d '| '
+    printf '%s' "${pinned:-${found:-default}}${effort:+@$effort}" | tr -d '| '
 }
 
 brief_text() { grep -v '^<!--' "$BRIEFS/$1.md"; }
 
-bound_payload() { # bounds PAYLOAD to MAX_BYTES → sets PAYLOAD_BYTES, TRUNCATED
+# From a file, never `printf | head -c`: head exits at the cap and the
+# writer's SIGPIPE aborts the script on exactly the large inputs. The last
+# line goes because a byte cut can land inside a UTF-8 character.
+head_bytes() { # $1=text $2=max bytes → whole lines within the cap
     local tmp
+    tmp=$(mktemp)
+    printf '%s' "$1" > "$tmp"
+    head -c "$2" "$tmp" | sed '$d'
+    rm -f "$tmp"
+}
+
+bound_payload() { # bounds PAYLOAD to MAX_BYTES → sets PAYLOAD_BYTES, TRUNCATED
     case "$MAX_BYTES" in
         ''|*[!0-9]*|0) die "AGENT_TEAM_MAX_BYTES must be a positive integer (got '$MAX_BYTES')" ;;
     esac
@@ -156,21 +190,16 @@ bound_payload() { # bounds PAYLOAD to MAX_BYTES → sets PAYLOAD_BYTES, TRUNCATE
     PAYLOAD_BYTES=$(printf '%s' "$PAYLOAD" | wc -c | tr -d ' ')
     TRUNCATED=""
     if [[ "$PAYLOAD_BYTES" -gt "$MAX_BYTES" ]]; then
-        # From a file, never `printf | head -c`: head exits at the cap and the
-        # writer's SIGPIPE aborts the script on exactly the large inputs.
-        tmp=$(mktemp)
-        printf '%s' "$PAYLOAD" > "$tmp"
-        PAYLOAD=$(head -c "$MAX_BYTES" "$tmp" | sed '$d')
-        rm -f "$tmp"
+        PAYLOAD=$(head_bytes "$PAYLOAD" "$MAX_BYTES")
         TRUNCATED="yes"
         [[ -n "$PAYLOAD" ]] || die "AGENT_TEAM_MAX_BYTES=$MAX_BYTES is too small to hold one line."
     fi
 }
 
-guard_secrets() { # refuses a PAYLOAD holding a credential-shaped line → sets SECRET_NOTE
+guard_secrets() { # $1=everything a provider will be sent → sets SECRET_NOTE
     local n
     SECRET_NOTE=""
-    n=$(grep -cE -e "$SECRET_RE" <<<"$PAYLOAD" || true)
+    n=$(grep -cE -e "$SECRET_RE" <<<"$1" || true)
     if [[ "$n" -eq 0 ]]; then return 0; fi
     if [[ -n "${AGENT_TEAM_SECRET_OK:-}" ]]; then
         SECRET_NOTE=" | secret-guard-off: $(printf '%s' "$AGENT_TEAM_SECRET_OK" | tr '|\n' '  ')"
@@ -188,12 +217,14 @@ if command -v timeout >/dev/null 2>&1; then GUARD=(timeout "$TIMEOUT_SECS"); fi
 # `kimi -p` wrote a file when asked, observed 2026-12-01), claude with a
 # read-only tool list.
 run_provider() { # $1=provider $2=answer file; reads BRIEF
-    local model
+    local model effort
     case "$1" in
         codex)
             model=${AGENT_TEAM_CODEX_MODEL:-}
+            effort=${AGENT_TEAM_CODEX_EFFORT:-}
             if printf '%s' "$BRIEF" \
-                | ${GUARD[@]+"${GUARD[@]}"} codex exec -s read-only ${model:+-m "$model"} -o "$2" - \
+                | ${GUARD[@]+"${GUARD[@]}"} codex exec -s read-only ${model:+-m "$model"} \
+                    ${effort:+-c "model_reasoning_effort=$effort"} -o "$2" - \
                 >/dev/null 2>"$2.err"; then
                 return 0
             fi
@@ -202,12 +233,17 @@ run_provider() { # $1=provider $2=answer file; reads BRIEF
             ;;
         kimi)
             model=${AGENT_TEAM_KIMI_MODEL:-}
+            if [[ -n "${AGENT_TEAM_KIMI_EFFORT:-}" ]]; then
+                export KIMI_MODEL_THINKING_EFFORT=$AGENT_TEAM_KIMI_EFFORT
+            fi
             ${GUARD[@]+"${GUARD[@]}"} kimi --agent-file "$BRIEFS/kimi-critic.md" \
                 ${model:+-m "$model"} -p "$BRIEF" >"$2" 2>&1
             ;;
         claude)
+            effort=${AGENT_TEAM_CLAUDE_EFFORT:-}
             if printf '%s' "$BRIEF" \
                 | ${GUARD[@]+"${GUARD[@]}"} claude -p --model "${AGENT_TEAM_CLAUDE_MODEL:-opus}" \
+                    ${effort:+--effort "$effort"} \
                     --tools Read,Grep,Glob --no-session-persistence >"$2" 2>"$2.err"; then
                 return 0
             fi
@@ -217,23 +253,41 @@ run_provider() { # $1=provider $2=answer file; reads BRIEF
     esac
 }
 
+# A provider's output can carry its reasoning before the answer, and a line
+# of reasoning that quotes a finding must not be counted as one.
+answer_of() { # $1=raw output → what follows the last answer marker, or all of it
+    awk '{ line[NR] = $0; t = $0; gsub(/^[^=A-Za-z0-9]+|[ \t`]+$/, "", t)
+           if (t == "=== ANSWER ===") start = NR }
+         END { for (i = start + 1; i <= NR; i++) print line[i] }' "$1"
+}
+
 count_findings() { # $1=answer file
     local n
     n=$(grep -cE '^[^A-Za-z0-9]*F[0-9]+ \[' "$1" || true)
     if [[ "$n" -gt 0 ]]; then
         printf '%s' "$n"
-    elif grep -q 'NO FINDINGS' "$1"; then
+    elif grep -qE '^[^A-Za-z0-9]*NO FINDINGS[^A-Za-z0-9]*$' "$1"; then
         printf '0'
     else
         printf 'unparsed'
     fi
 }
 
+# Status labels alone miss an overwritten untracked file, and nothing in the
+# work tree shows a hook planted under the git directory.
 tree_state() { # $1=dir; empty for a document that lives outside a repository
+    local gitdir
     git -C "$1" rev-parse --git-dir >/dev/null 2>&1 || return 0
+    gitdir=$(git -C "$1" rev-parse --absolute-git-dir)
     git -C "$1" rev-parse HEAD 2>/dev/null || true
     git -C "$1" status --porcelain
     git -C "$1" diff | cksum
+    git -C "$1" diff --cached | cksum
+    (cd "$1" && git ls-files --others --exclude-standard -z | xargs -0 cksum 2>/dev/null || true) | cksum
+    # File contents, not a listing: `ls -la` shows the git directory's own
+    # mtime, which git moves whenever it refreshes the index.
+    find "$gitdir/hooks" -type f -exec cksum {} + 2>/dev/null | sort | cksum
+    cksum < "$gitdir/config"
 }
 
 WORK=""
@@ -246,6 +300,13 @@ cleanup() {
 
 run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDERS, TARGET
     local role="$1" cwd="$2" p entry pid before after n run_id failed=0 today
+    case " $PROVIDERS " in
+        *" kimi "*)
+            if [[ "$(printf '%s' "$BRIEF" | wc -c | tr -d ' ')" -gt "$ARGV_MAX" ]]; then
+                die "the prompt is over $ARGV_MAX bytes, more than kimi takes as one argument. Lower AGENT_TEAM_MAX_BYTES or name other providers."
+            fi
+            ;;
+    esac
     for p in $PROVIDERS; do
         if ! command -v "$p" >/dev/null 2>&1; then
             echo "ERROR: '$p' not on PATH: install it or name the providers to use." >&2
@@ -255,7 +316,7 @@ run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDER
     WORK=$(mktemp -d)
     trap cleanup EXIT INT TERM
     today=$(date +%Y-%m-%d)
-    run_id="r$(date +%y%m%d%H%M%S)$(printf '%03d' $(($$ % 1000)))"
+    run_id="r$(date +%y%m%d%H%M%S)$(printf '%05d' $(($$ % 100000)))"
     before=$(tree_state "$cwd")
 
     echo "=== agent-team $role: $TARGET ==="
@@ -275,8 +336,9 @@ run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDER
         pid=${entry%%:*}; p=${entry##*:}
         echo "───── $p ($(model_of "$p")) ─────"
         if wait "$pid"; then
-            cat "$WORK/$p.out"
-            n=$(count_findings "$WORK/$p.out")
+            answer_of "$WORK/$p.out" > "$WORK/$p.answer"
+            cat "$WORK/$p.answer"
+            n=$(count_findings "$WORK/$p.answer")
             if [[ "$n" == "unparsed" ]]; then
                 echo "  WARNING: $p answered with neither findings nor NO FINDINGS; recorded as unparsed."
             fi
@@ -314,8 +376,14 @@ cmd_critique() { # $1=role $2=repo_dir $3=provider request
     pick_providers "$3" "$role" "$tags"
     PAYLOAD=$(git -C "$dir" diff origin/main...HEAD)
     bound_payload
-    guard_secrets
     subjects=$(git -C "$dir" log origin/main..HEAD --reverse --format='- %s')
+    if [[ "$(printf '%s' "$subjects" | wc -c | tr -d ' ')" -gt "$SUBJECTS_MAX" ]]; then
+        subjects="$(head_bytes "$subjects" "$SUBJECTS_MAX")
+(subjects cut at $SUBJECTS_MAX bytes)"
+        echo "  WARNING: commit subjects cut at $SUBJECTS_MAX bytes."
+    fi
+    guard_secrets "$PAYLOAD
+$subjects"
     BRIEF=$(brief_text "$role")
     if [[ "$role" == "redteam" ]]; then
         case " $tags " in
@@ -353,7 +421,7 @@ cmd_consult() { # $1=file $2=provider request
     pick_providers "$2" consult doc
     PAYLOAD=$(cat "$file")
     bound_payload
-    guard_secrets
+    guard_secrets "$PAYLOAD"
     BRIEF="$(brief_text consult)
 
 === DOCUMENT ($(basename "$file")) ===
@@ -373,10 +441,7 @@ cmd_outcome() { # $1=run-id $2=provider $3=F<n> $4=result [note...]
     shift 4
     note=$(printf '%s' "${*:--}" | tr '|\n' '  ')
     require_ledger
-    case "$finding" in
-        F[0-9]*) ;;
-        *) die "finding must be F<n> (got '$finding')" ;;
-    esac
+    [[ "$finding" =~ ^F[1-9][0-9]*$ ]] || die "finding must be F<n>, counted from F1 (got '$finding')"
     case "$result" in
         confirmed|refuted|duplicate|unactionable) ;;
         *) die "outcome must be confirmed, refuted, duplicate or unactionable (got '$result')" ;;
@@ -397,6 +462,12 @@ cmd_outcome() { # $1=run-id $2=provider $3=F<n> $4=result [note...]
     if [[ -n "$count" && "${finding#F}" -gt "$count" ]]; then
         die "run $run_id by $provider had $count finding(s); there is no $finding."
     fi
+    # Check and append are two steps; without this, two commands at once
+    # both find no outcome and both write one.
+    OUTCOME_LOCK="$file.$provider.$finding.lock"
+    mkdir "$OUTCOME_LOCK" 2>/dev/null \
+        || die "another outcome command is judging $finding of run $run_id by $provider (if none is running, remove $OUTCOME_LOCK)."
+    trap 'rmdir "$OUTCOME_LOCK" 2>/dev/null || true' EXIT
     if grep -qF "| outcome | $run_id | $role | $provider | $model | $finding |" "$file"; then
         die "$finding of run $run_id by $provider already has an outcome."
     fi

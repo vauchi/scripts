@@ -37,3 +37,6 @@ Rules:
   an order.
 - If no attempt survives its own Refute line, write the single line
   `NO FINDINGS` and then the attempts you dropped and why.
+
+Start your answer with a line that reads exactly `=== ANSWER ===`. Only what
+follows that line is read.
