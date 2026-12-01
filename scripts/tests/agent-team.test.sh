@@ -22,6 +22,10 @@ unset CODEX_HOME
 # session and a CI runner that does not see the same thing.
 unset CLAUDECODE VAUCHI_SESSION_ID
 export VAUCHI_AGENT=claude
+# No model table and no TypeSafe key unless a case names them: providers
+# keep their CLI defaults and paths alone decide the level.
+export AGENT_TEAM_MODELS="$WORK/no-table.tsv"
+unset AGENT_TEAM_ROUTE TYPESAFE_API_KEY_FILE
 printf 'model = "stub-codex-model"\n' > "$HOME/.codex/config.toml"
 
 pass=0
@@ -37,6 +41,7 @@ assert_eq() {
 }
 has() { if printf '%s' "$1" | grep -qF -- "$2"; then echo 1; else echo 0; fi; }
 file_has() { if grep -qF -- "$2" "$1" 2>/dev/null; then echo 1; else echo 0; fi; }
+runs_counted() { ledger | grep -v 'tainted' | grep -cE "\| run \| r[0-9]+ \| $1 \|${2:+ $2 \|}"; }
 runs() { ledger | grep -cE "\| run \| r[0-9]+ \| $1 \|${2:+ $2 \|}"; }
 line_of() { grep -nF -- "$2" "$1" 2>/dev/null | head -n 1 | cut -d: -f1; }
 
@@ -82,6 +87,8 @@ for a in "\$@"; do last="\$a"; done
 printf '%s' "\$last" > "$WORK/kimi.prompt"
 printf '%s' "\${KIMI_MODEL_THINKING_EFFORT:-unset}" > "$WORK/kimi.effort"
 [ -f "$WORK/kimi.touch" ] && printf 'x\n' > "\$(cat "$WORK/kimi.touch")"
+[ -f "$WORK/kimi.link" ] && ln -s /bin/sh "\$(cat "$WORK/kimi.link")"
+[ -f "$WORK/kimi.sleep" ] && { echo \$\$ > "$WORK/kimi.pid"; sleep 30; }
 cat "$WORK/kimi.answer"
 EOF
 cat > "$WORK/bin/claude" <<EOF
@@ -102,7 +109,7 @@ LEDGER="$WORK/ledger"
 ledger() { cat "$LEDGER"/r[0-9]*.md 2>/dev/null; }
 reset() {
     rm -rf "$LEDGER"; mkdir -p "$LEDGER"
-    rm -f "$WORK"/*.args "$WORK"/*.prompt "$WORK/codex.fail" "$WORK/kimi.touch"
+    rm -f "$WORK"/*.args "$WORK"/*.prompt "$WORK/codex.fail" "$WORK/kimi.touch" "$WORK/kimi.link" "$WORK/kimi.sleep" "$WORK/kimi.pid"
     answers
 }
 run() {
@@ -184,9 +191,9 @@ assert_eq "the author's description comes after the diff" "1" \
 assert_eq "codex runs in a read-only sandbox" "1" "$(file_has "$WORK/codex.args" '-s read-only')"
 assert_eq "kimi runs with the read-only agent file" "1" "$(file_has "$WORK/kimi.args" 'kimi-critic.md')"
 assert_eq "ledger: codex run with its finding count" "1" \
-    "$(ledger | grep -cE '\| run \| r[0-9]+ \| review \| codex \| [^|]+ \| both@issue/1 \| findings=2$')"
+    "$(ledger | grep -cE '\| run \| r[0-9]+ \| review \| codex \| [^|]+ \| both@issue/1 \| findings=2( \||$)')"
 assert_eq "ledger: kimi finding counted behind its bullet" "1" \
-    "$(ledger | grep -cE '\| run \| r[0-9]+ \| review \| kimi \| [^|]+ \| both@issue/1 \| findings=1$')"
+    "$(ledger | grep -cE '\| run \| r[0-9]+ \| review \| kimi \| [^|]+ \| both@issue/1 \| findings=1( \||$)')"
 assert_eq "ledger: codex model read from its config" "1" "$(ledger | grep -c '| codex | stub-codex-model |')"
 assert_eq "ledger: no config, model recorded as default" "1" "$(ledger | grep -c '| kimi | default |')"
 out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_KIMI_MODEL=pinned-kimi "$SCRIPT" review "$WORK/both" kimi 2>&1)"; rc=$?
@@ -212,7 +219,7 @@ assert_eq "from a Codex session: exit 0" "0" "$rc"
 assert_eq "from a Codex session: claude reviews" "1" "$(runs review claude)"
 assert_eq "from a Codex session: codex does not" "0" "$(runs review codex)"
 assert_eq "claude gets read tools only" "1" "$(file_has "$WORK/claude.args" '--tools Read,Grep,Glob')"
-assert_eq "claude: NO FINDINGS counts as zero" "1" "$(ledger | grep -cE '\| run \| r[0-9]+ \| review \| claude \| [^|]+ \| both@issue/1 \| findings=0$')"
+assert_eq "claude: NO FINDINGS counts as zero" "1" "$(ledger | grep -cE '\| run \| r[0-9]+ \| review \| claude \| [^|]+ \| both@issue/1 \| findings=0( \||$)')"
 
 reset
 run review "$WORK/both" claude
@@ -225,7 +232,7 @@ assert_eq "self-review when explicitly allowed: exit 0" "0" "$rc"
 reset
 printf 'It all looks fine to me.\n' > "$WORK/kimi.answer"
 run review "$WORK/both" kimi
-assert_eq "answer in no known shape: recorded as unparsed" "1" "$(ledger | grep -c 'findings=unparsed$')"
+assert_eq "answer in no known shape: recorded as unparsed" "1" "$(ledger | grep -cE 'findings=unparsed( \||$)')"
 assert_eq "answer in no known shape: says so" "1" "$(has "$out" 'neither findings nor NO FINDINGS')"
 
 reset
@@ -237,7 +244,7 @@ assert_eq "the failure is shown" "1" "$(has "$out" 'codex exploded')"
 assert_eq "a failed run is not in the ledger" "0" "$(runs review codex)"
 
 reset
-out="$(PATH="$WORK/bin:/usr/bin:/bin" AGENT_TEAM_LEDGER="$LEDGER" VAUCHI_AGENT=nobody AGENT_TEAM_PROVIDERS_ALL="codex kimi absent-cli" "$SCRIPT" review "$WORK/both" 2>&1)"; rc=$?
+out="$(PATH="$WORK/bin:/usr/bin:/bin" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_PROVIDERS_ALL="codex kimi absent-cli claude" "$SCRIPT" review "$WORK/both" 2>&1)"; rc=$?
 assert_eq "a provider CLI missing: exit 1" "1" "$rc"
 assert_eq "a provider CLI missing: nothing called" "0" "$([ -f "$WORK/codex.args" ] && echo 1 || echo 0)"
 
@@ -311,14 +318,14 @@ reset
 printf '%s\n' '• Thinking it over. I might report this:' '  F4 [a.rs:9] a line of reasoning, not a finding' \
     '• === ANSWER ===' '  INTENT: adds a line' '  F1 [a.rs:1] the one real finding' > "$WORK/kimi.answer"
 out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_OUT="$WORK/saved" "$SCRIPT" review "$WORK/both" kimi 2>&1)"; rc=$?
-assert_eq "only findings after the answer marker count" "1" "$(ledger | grep -c 'findings=1$')"
+assert_eq "only findings after the answer marker count" "1" "$(ledger | grep -cE 'findings=1( \||$)')"
 assert_eq "the reasoning before the marker is not shown" "0" "$(has "$out" 'a line of reasoning')"
 assert_eq "the answer is shown" "1" "$(has "$out" 'the one real finding')"
 assert_eq "the full output is kept when asked" "1" "$(cat "$WORK"/saved/*-review-kimi.md 2>/dev/null | grep -c 'a line of reasoning')"
 reset
 printf 'I cannot write NO FINDINGS because the diff was truncated.\n' > "$WORK/kimi.answer"
 run review "$WORK/both" kimi
-assert_eq "NO FINDINGS inside a sentence is not a zero" "1" "$(ledger | grep -c 'findings=unparsed$')"
+assert_eq "NO FINDINGS inside a sentence is not a zero" "1" "$(ledger | grep -cE 'findings=unparsed( \||$)')"
 
 new_repo leaky-subject src/lib.rs
 git -C "$WORK/leaky-subject" commit -q --amend -m "feat: rotate $token"
@@ -404,9 +411,223 @@ assert_eq "score: exit 0" "0" "$rc"
 codex_row=$(printf '%s\n' "$out" | grep -E '^review +codex ' | tr -s ' ')
 kimi_row=$(printf '%s\n' "$out" | grep -E '^review +kimi ' | tr -s ' ')
 assert_eq "score: codex 1 run, 2 findings, 1 confirmed, 1 refuted, 0 open" \
-    "1 2 1 1 0 0 0" "$(printf '%s' "$codex_row" | cut -d' ' -f4-10)"
+    "1 2 1 1 0 0 0 0" "$(printf '%s' "$codex_row" | cut -d' ' -f4-11)"
 assert_eq "score: kimi 1 run, 1 finding, 1 duplicate, 0 open" \
-    "1 1 0 0 1 0 0" "$(printf '%s' "$kimi_row" | cut -d' ' -f4-10)"
+    "1 1 0 0 1 0 0 0" "$(printf '%s' "$kimi_row" | cut -d' ' -f4-11)"
+
+echo "--- second round of critic findings ---"
+reset
+out="$(VAUCHI_AGENT=claud PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" "$SCRIPT" review "$WORK/both" 2>&1)"; rc=$?
+assert_eq "a mistyped session provider: refused" "2" "$rc"
+assert_eq "a mistyped session provider: nothing called" "0" "$([ -f "$WORK/claude.args" ] && echo 1 || echo 0)"
+
+new_repo relay-work src/handler.rs
+git -C "$WORK/relay-work" remote add origin https://example.invalid/vauchi/relay.git
+run tier "$WORK/relay-work"
+assert_eq "a relay checkout under another directory name: still high" "1" "$(has "$out" 'tier: high')"
+
+new_repo pipes src/lib.rs
+git -C "$WORK/pipes" checkout -q -b 'topic|x'
+reset
+run review "$WORK/pipes" kimi
+assert_eq "a branch name with a bar keeps the line's fields" "1" "$(ledger | grep -c '| pipes@topic_x | findings=1')"
+
+reset
+printf '=== ANSWER ===\nF2 [a.rs:2] the only finding\n' > "$WORK/kimi.answer"
+run review "$WORK/both" kimi
+rid=$(printf '%s\n' "$out" | sed -n 's/^  run: \(r[0-9]*\)$/\1/p' | head -n 1)
+run outcome "$rid" kimi F1 confirmed
+assert_eq "an id the answer never used: refused" "2" "$rc"
+run outcome "$rid" kimi F2 accepted "true, not worth the cost"
+assert_eq "the id the answer used, judged accepted: recorded" "0" "$rc"
+run score
+assert_eq "score counts the accepted finding" "1 1 0 0 0 0 1 0" \
+    "$(printf '%s\n' "$out" | grep -E '^review +kimi ' | tr -s ' ' | cut -d' ' -f4-11)"
+
+reset
+printf '=== ANSWER ===\nNO FINDINGS\nF1 [a.rs:1] an attempt I dropped\n  Refute: it holds\n' > "$WORK/kimi.answer"
+run redteam "$WORK/both" kimi
+assert_eq "NO FINDINGS above dropped attempts counts zero" "1" "$(ledger | grep -cE 'findings=0( \||$)')"
+
+reset
+printf 'F1 [a.rs:1] a finding with no marker line\n' > "$WORK/kimi.answer"
+run review "$WORK/both" kimi
+assert_eq "an answer without the marker: said so" "1" "$(has "$out" 'no answer marker')"
+
+reset
+printf '%s' "$WORK/both/.git/hooks/pre-push" > "$WORK/kimi.link"
+run review "$WORK/both" kimi
+assert_eq "a critic that plants a symlinked git hook: exit 1" "1" "$rc"
+rm -f "$WORK/both/.git/hooks/pre-push"
+assert_eq "a run on a changed tree is marked in its file" "1" "$(cat "$LEDGER"/r[0-9]*.md | grep -c 'tainted')"
+assert_eq "a run on a changed tree is left out of the counts" "0" "$(runs_counted review kimi)"
+reset
+mkdir -p "$WORK/both/.git/info"
+printf '%s' "$WORK/both/.git/info/exclude" > "$WORK/kimi.touch"
+run review "$WORK/both" kimi
+assert_eq "a critic that rewrites the exclude file: exit 1" "1" "$rc"
+
+reset
+git -C "$WORK/both" worktree add -q "$WORK/both-linked" issue/1 2>/dev/null \
+    || git -C "$WORK/both" worktree add -q --force "$WORK/both-linked" issue/1
+run review "$WORK/both-linked" kimi
+assert_eq "a linked worktree: the tree guard still runs" "0" "$rc"
+
+reset
+out="$(VAUCHI_AGENT=kimi AGENT_TEAM_ALLOW_SELF=1 PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" "$SCRIPT" review "$WORK/both" kimi 2>&1)"; rc=$?
+assert_eq "an allowed self-review is marked in its file" "1" "$(ledger | grep -c 'self-review')"
+
+reset
+: > "$WORK/kimi.sleep"
+PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" "$SCRIPT" review "$WORK/both" kimi >/dev/null 2>&1 &
+script_pid=$!
+tries=0
+while [ ! -s "$WORK/kimi.pid" ] && [ "$tries" -lt 50 ]; do sleep 0.2; tries=$((tries + 1)); done
+kill -TERM "$script_pid" 2>/dev/null
+wait "$script_pid" 2>/dev/null
+sleep 1
+assert_eq "stopping the run stops its critic" "0" \
+    "$(kill -0 "$(cat "$WORK/kimi.pid" 2>/dev/null)" 2>/dev/null && echo 1 || echo 0)"
+kill "$(cat "$WORK/kimi.pid" 2>/dev/null)" 2>/dev/null
+
+echo "--- level and models ---"
+# The cases above run with a table that keeps every provider on its CLI
+# default; these read the shipped one.
+SHIPPED="$SCRIPT_DIR/agent-team/models.tsv"
+for level in 1 2 3; do
+    for p in kimi codex claude; do
+        assert_eq "shipped table has a row for level $level $p" "1" \
+            "$(grep -cE "^$level $p [^ ]+ [^ ]+$" "$SHIPPED")"
+    done
+done
+assert_eq "shipped questions are the seven the level rule reads" \
+    "concurrency cryptography kept_state outside_input runtime_behaviour secret_material weakens_check" \
+    "$(jq -r 'keys | join(" ")' "$SCRIPT_DIR/agent-team/questions-diff.json")"
+
+# A stub TypeSafe: records what it was sent, answers from a canned file.
+cat > "$WORK/bin/curl" <<STUB
+#!/bin/sh
+printf '%s\n' "\$*" > "$WORK/curl.args"
+out=""; prev=""
+for a in "\$@"; do
+    [ "\$prev" = "-o" ] && out="\$a"
+    [ "\$prev" = "--data-binary" ] && cp "\${a#@}" "$WORK/curl.body"
+    prev="\$a"
+done
+cat "$WORK/jev.answer" > "\$out"
+cat "$WORK/jev.status"
+STUB
+chmod +x "$WORK/bin/curl"
+jev_says() { # runtime outside kept secret crypto concurrency weakens
+    printf '{"model":"jev-1.14.0","answers":{"runtime_behaviour":{"type":"noul","noul":%s},"outside_input":{"type":"noul","noul":%s},"kept_state":{"type":"noul","noul":%s},"secret_material":{"type":"noul","noul":%s},"cryptography":{"type":"noul","noul":%s},"concurrency":{"type":"noul","noul":%s},"weakens_check":{"type":"noul","noul":%s}},"usage":{"input_tokens":4000,"output_tokens":0}}' \
+        "$@" > "$WORK/jev.answer"
+    printf '200' > "$WORK/jev.status"
+    rm -f "$WORK/curl.args" "$WORK/curl.body"
+}
+printf 'stub-typesafe-key-value\n' > "$WORK/jev.key"
+jev() {
+    out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_MODELS="$SHIPPED" \
+        AGENT_TEAM_ROUTE=jev TYPESAFE_API_KEY_FILE="$WORK/jev.key" "$SCRIPT" "$@" 2>&1)"; rc=$?
+}
+level_of() { printf '%s\n' "$out" | sed -n 's/^ *level: \([0-9]\).*/\1/p' | head -n 1; }
+
+reset; jev_says 0.98 0.10 0.05 0.02 0.02 0.10 0.05
+jev route "$WORK/plain"
+assert_eq "behaviour only: level 1" "1" "$(level_of)"
+assert_eq "level 1: one critic" "1" "$(has "$out" 'critics: one')"
+assert_eq "level 1: kimi at low effort" "1" "$(has "$out" 'kimi: model=cli-default effort=low')"
+assert_eq "level 1: codex on the cheaper model" "1" "$(has "$out" 'codex: model=gpt-6.2-sol effort=medium')"
+assert_eq "the diff was sent as state" "1" "$(jq -r '.state.diff' "$WORK/curl.body" | grep -c 'changed-line-of src/lib.rs')"
+assert_eq "the changed paths were sent" "src/lib.rs" "$(jq -r '.state.changed_paths | join(",")' "$WORK/curl.body")"
+assert_eq "all seven questions were sent" "7" "$(jq -r '.questions | length' "$WORK/curl.body")"
+assert_eq "the model version is pinned" "jev-1.14.0" "$(jq -r '.model' "$WORK/curl.body")"
+assert_eq "the key is not on the command line" "0" "$(file_has "$WORK/curl.args" 'stub-typesafe-key-value')"
+assert_eq "the cost is shown" "1" "$(has "$out" '4000 input tokens')"
+
+reset; jev_says 0.98 0.10 0.90 0.02 0.02 0.10 0.05
+jev route "$WORK/plain"
+assert_eq "one risk answer yes: level 2" "2" "$(level_of)"
+assert_eq "level 2 names why" "1" "$(has "$out" 'kept_state=yes')"
+reset; jev_says 0.98 0.80 0.90 0.02 0.02 0.10 0.05
+jev route "$WORK/plain"
+assert_eq "two risk answers yes: level 3" "3" "$(level_of)"
+assert_eq "level 3: every critic" "1" "$(has "$out" 'critics: all')"
+reset; jev_says 0.98 0.10 0.50 0.02 0.02 0.10 0.05
+jev route "$WORK/plain"
+assert_eq "one risk answer unsure: level 2" "2" "$(level_of)"
+reset; jev_says 0.98 0.10 0.90 0.02 0.02 0.45 0.05
+jev route "$WORK/plain"
+assert_eq "one yes and one unsure: level 3" "3" "$(level_of)"
+reset; jev_says 0.98 0.10 0.05 0.02 0.40 0.10 0.05
+jev route "$WORK/plain"
+assert_eq "cryptography unsure: level 3" "3" "$(level_of)"
+reset; jev_says 0.98 0.10 0.05 0.02 0.02 0.10 0.75
+jev route "$WORK/plain"
+assert_eq "a weakened check: level 3" "3" "$(level_of)"
+reset; jev_says 0.98 0.10 0.05 0.30 0.30 0.30 0.30
+jev route "$WORK/plain"
+assert_eq "0.30 is a no: level 1" "1" "$(level_of)"
+
+reset; jev_says 0.05 0.02 0.02 0.02 0.02 0.02 0.02
+jev route "$WORK/both"
+assert_eq "protocol path: level 3 whatever Jev would say" "3" "$(level_of)"
+assert_eq "protocol path: nothing sent to TypeSafe" "0" "$([ -f "$WORK/curl.args" ] && echo 1 || echo 0)"
+jev route "$WORK/docs-only"
+assert_eq "docs only: level 0" "0" "$(level_of)"
+assert_eq "docs only: nothing sent to TypeSafe" "0" "$([ -f "$WORK/curl.args" ] && echo 1 || echo 0)"
+
+reset; jev_says 0.98 0.10 0.05 0.02 0.02 0.10 0.05; printf '500' > "$WORK/jev.status"
+jev route "$WORK/plain"
+assert_eq "TypeSafe answers 500: exit 1" "1" "$rc"
+assert_eq "TypeSafe answers 500: no level is printed" "" "$(level_of)"
+assert_eq "TypeSafe answers 500: the status is named" "1" "$(has "$out" 'HTTP 500')"
+reset; jev_says 0.98 0.10 0.05 0.02 0.02 0.10 0.05
+printf '{"model":"jev-1.14.0","answers":{"runtime_behaviour":{"type":"noul","noul":0.9}},"usage":{"input_tokens":1}}' > "$WORK/jev.answer"
+jev route "$WORK/plain"
+assert_eq "an answer is missing: exit 1" "1" "$rc"
+assert_eq "an answer is missing: no level is printed" "" "$(level_of)"
+
+reset; jev_says 0.98 0.10 0.05 0.02 0.02 0.10 0.05
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_MODELS="$SHIPPED" AGENT_TEAM_ROUTE=jev TYPESAFE_API_KEY_FILE="$WORK/no-key" "$SCRIPT" route "$WORK/plain" 2>&1)"; rc=$?
+assert_eq "jev asked for with no key file: exit 2" "2" "$rc"
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_MODELS="$SHIPPED" TYPESAFE_API_KEY_FILE="$WORK/no-key" "$SCRIPT" route "$WORK/plain" 2>&1)"; rc=$?
+assert_eq "no key file and no route named: paths decide, level 2" "2" "$(level_of)"
+assert_eq "no key file and no route named: nothing sent" "0" "$([ -f "$WORK/curl.args" ] && echo 1 || echo 0)"
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_MODELS="$SHIPPED" AGENT_TEAM_ROUTE=paths TYPESAFE_API_KEY_FILE="$WORK/jev.key" "$SCRIPT" route "$WORK/plain" 2>&1)"; rc=$?
+assert_eq "paths asked for: nothing sent although a key exists" "0" "$([ -f "$WORK/curl.args" ] && echo 1 || echo 0)"
+
+reset; jev_says 0.98 0.10 0.05 0.02 0.02 0.10 0.05
+jev route "$WORK/leaky"
+assert_eq "credential-shaped diff: not sent to TypeSafe" "0" "$([ -f "$WORK/curl.args" ] && echo 1 || echo 0)"
+assert_eq "credential-shaped diff: refused" "2" "$rc"
+reset; jev_says 0.98 0.10 0.05 0.02 0.02 0.10 0.05
+new_repo big-plain src/big.rs
+head -c 120000 /dev/zero | tr '\0' 'a' | fold -w 100 > "$WORK/big-plain/src/big.rs"
+git -C "$WORK/big-plain" commit -q -am "feat: big"
+jev route "$WORK/big-plain"
+assert_eq "a diff too large to rate: level 3" "3" "$(level_of)"
+assert_eq "a diff too large to rate: not sent" "0" "$([ -f "$WORK/curl.args" ] && echo 1 || echo 0)"
+
+reset; jev_says 0.98 0.10 0.05 0.02 0.02 0.10 0.05
+jev review "$WORK/plain"
+assert_eq "review at level 1: exit 0" "0" "$rc"
+assert_eq "review at level 1: one critic" "1" "$(runs review)"
+assert_eq "review at level 1: codex runs the cheaper model" "1" "$(file_has "$WORK/codex.args" '-m gpt-6.2-sol')"
+assert_eq "review at level 1: the run file keeps the level" "1" "$(ledger | grep -c 'level=1 via jev')"
+reset; jev_says 0.98 0.10 0.05 0.02 0.02 0.10 0.05
+jev review "$WORK/plain" kimi
+assert_eq "review at level 1: kimi at low effort" "low" "$(cat "$WORK/kimi.effort")"
+reset; jev_says 0.98 0.80 0.90 0.02 0.02 0.10 0.05
+jev review "$WORK/plain"
+assert_eq "review at level 3 on ordinary paths: every other provider" "2" "$(runs review)"
+assert_eq "review at level 3: codex runs the strong model" "1" "$(file_has "$WORK/codex.args" '-m gpt-6.2-astra')"
+reset; jev_says 0.98 0.80 0.90 0.02 0.02 0.10 0.05
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_MODELS="$SHIPPED" AGENT_TEAM_ROUTE=jev TYPESAFE_API_KEY_FILE="$WORK/jev.key" AGENT_TEAM_CODEX_MODEL=mine "$SCRIPT" review "$WORK/plain" codex 2>&1)"; rc=$?
+assert_eq "a model named for the run beats the table" "1" "$(file_has "$WORK/codex.args" '-m mine')"
+reset; jev_says 0.98 0.10 0.05 0.02 0.02 0.10 0.05; printf '429' > "$WORK/jev.status"
+jev review "$WORK/plain"
+assert_eq "review when TypeSafe fails: exit 1" "1" "$rc"
+assert_eq "review when TypeSafe fails: no critic called" "0" "$([ -f "$WORK/codex.args" ] && echo 1 || echo 0)"
 
 echo "--- usage ---"
 run
