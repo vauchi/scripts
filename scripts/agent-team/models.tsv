@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Which model and effort a critic runs at, by the level of the change.
+# The lightest setting first: a level buys more only where the change asks
+# for it. "-" keeps what the provider's CLI is configured with.
+# AGENT_TEAM_<PROVIDER>_MODEL and _EFFORT override a row for one run.
+#
+# Sources, read 2026-12-01:
+#   claude  Anthropic model pages: Sonnet for well-specified work at medium
+#           effort, Opus for long-running agentic coding.
+#   codex   OpenAI model selection: Sol is the default and came within half a
+#           point of Astra at a fifth of the cost; Astra for the hardest work.
+#   kimi    Moonshot names no effort per task. Measured here on one diff:
+#           low answered in 160 s, the default (high) took over 11 minutes.
+#
+# level provider model effort
+1 kimi - low
+1 codex gpt-6.2-sol medium
+1 claude sonnet medium
+2 kimi - high
+2 codex gpt-6.2-sol high
+2 claude opus medium
+3 kimi - high
+3 codex gpt-6.2-astra high
+3 claude opus high

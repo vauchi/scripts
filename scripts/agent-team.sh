@@ -7,11 +7,12 @@
 # change, and keep score of what their findings were worth.
 #
 # Usage: agent-team.sh tier    <repo_dir>
+#        agent-team.sh route   <repo_dir>
 #        agent-team.sh review  <repo_dir> [auto|<provider>[,<provider>]]
 #        agent-team.sh redteam <repo_dir> [auto|<provider>[,<provider>]]
 #        agent-team.sh consult <file>     [auto|<provider>[,<provider>]]
 #        agent-team.sh outcome <run-id> <provider> F<n> \
-#                              <confirmed|refuted|duplicate|unactionable> [note...]
+#                              <confirmed|refuted|duplicate|unactionable|accepted> [note...]
 #        agent-team.sh score
 #
 # Advisory: a critic that finds defects still exits 0. A critic that fails
@@ -29,6 +30,17 @@ TIMEOUT_SECS=${AGENT_TEAM_TIMEOUT:-900}
 # 131072 bytes (MAX_ARG_STRLEN); the margin holds the brief and the subjects.
 ARGV_CEILING=100000
 ARGV_MAX=131000
+MODELS=${AGENT_TEAM_MODELS:-$BRIEFS/models.tsv}
+ROUTE=${AGENT_TEAM_ROUTE:-auto}
+JEV_URL=${AGENT_TEAM_JEV_URL:-https://api.typesafe.ai/v1/systemone}
+# Pinned: the questions were checked against this version on held-out diffs.
+JEV_MODEL=${AGENT_TEAM_JEV_MODEL:-jev-1.14.0}
+JEV_KEY_FILE=${TYPESAFE_API_KEY_FILE:-$HOME/.config/typesafe/api-key}
+JEV_MAX_BYTES=80000
+JEV_USD_PER_MTOK=0.042
+LEVEL=""
+LEVEL_VIA="paths"
+LEVEL_WHY=""
 SUBJECTS_MAX=4000
 
 WORKFLOW_RE='(^|/)\.gitlab-ci\.yml$|(^|/)\.gitlab/|^ci/|(^|/)ci-templates/|(^|/)hooks/|(^|/)justfile$|\.just$|^\.claude/(agents|rules|skills|settings)|^\.codex/|^\.kimi-code/|^scripts/[^/]+\.sh$|^scripts/agent-team/'
@@ -38,7 +50,7 @@ SECRET_RE='glpat-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{36,}|sk-[A-Za-z0-9]{32,}|xox
 die() { echo "ERROR: $*" >&2; exit 2; }
 
 usage() {
-    sed -n '9,15p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '9,16p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
 }
 
@@ -48,7 +60,7 @@ require_ledger() {
     [[ -d "$LEDGER" ]] || die "findings ledger directory not found: $LEDGER (set AGENT_TEAM_LEDGER)"
 }
 
-ledger_lines() { cat "$LEDGER"/r[0-9]*.md 2>/dev/null || true; }
+ledger_lines() { cat "$LEDGER"/r[0-9]*.md 2>/dev/null | grep -v ' | tainted' || true; }
 
 require_branch() { # $1=repo_dir → sets BRANCH
     git -C "$1" rev-parse --git-dir >/dev/null 2>&1 || die "not a git repo: $1"
@@ -58,7 +70,19 @@ require_branch() { # $1=repo_dir → sets BRANCH
         || die "origin/main missing in $1: run \`just git fetch\` first."
 }
 
-repo_name() { basename "$(git -C "$1" rev-parse --show-toplevel)"; }
+# From the remote when there is one: the directory a checkout sits in is
+# the user's choice, and the tier of relay code must not depend on it.
+repo_name() {
+    local url
+    url=$(git -C "$1" remote get-url origin 2>/dev/null || true)
+    url=${url%/}; url=${url%.git}
+    if [[ -n "$url" ]]; then printf '%s' "${url##*[/:]}"; return 0; fi
+    basename "$(git -C "$1" rev-parse --show-toplevel)"
+}
+
+target_of() { # $1=repo_dir; reads BRANCH → a ledger field, so no bar and no space
+    printf '%s@%s' "$(repo_name "$1")" "$BRANCH" | tr '| ' '__'
+}
 
 # Here-strings, not `printf | grep -q`: grep -q exits at the first match, and
 # under pipefail a writer killed by SIGPIPE would read as "no match", which
@@ -77,6 +101,127 @@ tier_of() { # $1=repo_dir → tags on stdout
         if grep -qvE "$MECHANICAL_RE" <<<"$paths"; then tags="standard"; else tags="mechanical"; fi
     fi
     printf '%s' "$tags"
+}
+
+# Level 0 needs no critic, 1 a cheap one, 2 one at the default setting,
+# 3 every other provider at the strong setting. Paths set the floor.
+level_from_tags() { # $1=tags
+    case " $1 " in
+        *" high "*|*" workflow "*|*" doc "*) printf '3' ;;
+        *" standard "*) printf '2' ;;
+        *) printf '0' ;;
+    esac
+}
+
+# Jev answers seven yes/no questions about the diff; this function, not
+# Jev, turns the answers into a level. A failed call is an error: it never
+# stands in for an answer.
+jev_rate() { # $1=repo_dir $2=diff → sets LEVEL, LEVEL_VIA, LEVEL_WHY, JEV_SHOWN
+    local req resp hdr status answers decision tokens
+    command -v jq >/dev/null 2>&1 || { echo "ERROR: rating with Jev needs jq." >&2; exit 1; }
+    command -v curl >/dev/null 2>&1 || { echo "ERROR: rating with Jev needs curl." >&2; exit 1; }
+    LEVEL_VIA="jev"
+    if [[ "$(printf '%s' "$2" | wc -c | tr -d ' ')" -gt "$JEV_MAX_BYTES" ]]; then
+        LEVEL=3
+        LEVEL_WHY="diff over $JEV_MAX_BYTES bytes, too large to rate"
+        JEV_SHOWN="not asked: $LEVEL_WHY"
+        return 0
+    fi
+    req=$(mktemp); resp=$(mktemp); hdr=$(mktemp)
+    printf '%s' "$2" > "$req.diff"
+    jq -n --arg model "$JEV_MODEL" --arg repo "$(repo_name "$1")" \
+        --arg paths "$(git -C "$1" diff --name-only origin/main...HEAD)" \
+        --rawfile diff "$req.diff" --slurpfile q "$BRIEFS/questions-diff.json" \
+        '{model: $model, questions: $q[0],
+          state: {repository: $repo, changed_paths: ($paths | split("\n")), diff: $diff}}' > "$req"
+    # In a header file, not an argument: arguments show in the process list.
+    printf 'Authorization: Bearer %s\n' "$(tr -d '\r\n' < "$JEV_KEY_FILE")" > "$hdr"
+    status=$(curl -sS -o "$resp" -w '%{http_code}' --max-time 60 -H @"$hdr" \
+        -H 'Content-Type: application/json' --data-binary @"$req" "$JEV_URL") || status="000"
+    rm -f "$hdr" "$req" "$req.diff"
+    if [[ "$status" != "200" ]]; then
+        echo "ERROR: TypeSafe answered HTTP $status, so no level was decided. Its answer: $(head -c 300 "$resp")" >&2
+        echo "       Run again, or set AGENT_TEAM_ROUTE=paths to let the changed paths decide." >&2
+        rm -f "$resp"
+        exit 1
+    fi
+    answers=$(jq -r --slurpfile q "$BRIEFS/questions-diff.json" \
+        '. as $r | $q[0] | keys[] | "\(.) \($r.answers[.].noul // "missing")"' "$resp")
+    tokens=$(jq -r '.usage.input_tokens // 0' "$resp")
+    JEV_SHOWN="$(jq -r '.model // "unknown"' "$resp"): $(printf '%s' "$answers" | tr '\n' ' ' | sed 's/ \([0-9m]\)/=\1/g')
+cost: $tokens input tokens (\$$(awk -v t="$tokens" -v r="$JEV_USD_PER_MTOK" 'BEGIN { printf "%.5f", t * r / 1000000 }'))"
+    rm -f "$resp"
+    decision=$(printf '%s\n' "$answers" | awk '
+        $2 !~ /^[0-9.]+$/ { bad = bad " " $1; next }
+        {
+            band = ($2 >= 0.7) ? "yes" : (($2 > 0.3) ? "unsure" : "no")
+            if ($1 ~ /^(secret_material|cryptography|weakens_check)$/) {
+                if (band != "no") critical = critical " " $1 "=" band
+            } else if ($1 ~ /^(outside_input|kept_state|concurrency)$/) {
+                if (band == "yes") { yes++; why = why " " $1 "=yes" }
+                if (band == "unsure") { unsure++; why = why " " $1 "=unsure" }
+            }
+        }
+        END {
+            if (bad != "") { print "bad" bad; exit }
+            level = 1
+            if (critical != "") level = 3
+            else {
+                if (yes >= 2) level = 3; else if (yes == 1) level = 2
+                if (unsure > 0 && level < 3) level++
+            }
+            reasons = critical why
+            print level (reasons == "" ? " no risk answer above 0.3" : reasons)
+        }')
+    case "$decision" in
+        bad*)
+            echo "ERROR: TypeSafe's answer lacks a number for:${decision#bad}. No level was decided." >&2
+            exit 1
+            ;;
+    esac
+    LEVEL=${decision%% *}
+    LEVEL_WHY=${decision#* }
+}
+
+decide_level() { # $1=repo_dir $2=tags $3=diff → sets LEVEL, LEVEL_VIA, LEVEL_WHY
+    LEVEL=$(level_from_tags "$2")
+    LEVEL_VIA="paths"
+    LEVEL_WHY="tier $2"
+    JEV_SHOWN=""
+    # Jev can only raise a level, and only `standard` has room above it.
+    case " $2 " in
+        *" standard "*) ;;
+        *) return 0 ;;
+    esac
+    case "$ROUTE" in
+        paths) return 0 ;;
+        jev) [[ -r "$JEV_KEY_FILE" ]] || die "AGENT_TEAM_ROUTE=jev but there is no readable key file at $JEV_KEY_FILE (set TYPESAFE_API_KEY_FILE)." ;;
+        auto) [[ -r "$JEV_KEY_FILE" ]] || return 0 ;;
+        *) die "AGENT_TEAM_ROUTE must be auto, jev or paths (got '$ROUTE')" ;;
+    esac
+    jev_rate "$1" "$3"
+}
+
+table_value() { # $1=provider $2=column → the model table's value at LEVEL; empty for "-" or no row
+    [[ -n "$LEVEL" && -f "$MODELS" ]] || return 0
+    awk -v l="$LEVEL" -v p="$1" -v c="$2" '$1 == l && $2 == p && $c != "-" { print $c; exit }' "$MODELS"
+}
+
+provider_setting() { # $1=provider $2=MODEL|EFFORT → the run's override, else the table's, else empty
+    local var column=3
+    var="AGENT_TEAM_$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_')_$2"
+    if [[ -n "${!var:-}" ]]; then printf '%s' "${!var}"; return 0; fi
+    if [[ "$2" == "EFFORT" ]]; then column=4; fi
+    table_value "$1" "$column"
+}
+
+print_settings() { # $1=providers
+    local p model effort
+    for p in $1; do
+        model=$(provider_setting "$p" MODEL); effort=$(provider_setting "$p" EFFORT)
+        if [[ "$p" == "claude" && -z "$model" ]]; then model=opus; fi
+        printf '%s: model=%s effort=%s\n' "$p" "${model:-cli-default}" "${effort:-cli-default}"
+    done
 }
 
 print_plan() { # $1=tags
@@ -119,18 +264,24 @@ session_provider() {
     if [[ -n "${CLAUDECODE:-}" ]]; then printf 'claude'; fi
 }
 
-pick_providers() { # $1=request $2=role $3=tags → sets INVOKER, PROVIDERS
+pick_providers() { # $1=request $2=role; reads LEVEL → sets INVOKER, PROVIDERS
     local p independent="" named=""
     INVOKER=$(session_provider)
     [[ -n "$INVOKER" ]] || die "cannot tell which provider this session is, so cannot leave it out of its own review: set VAUCHI_AGENT to one of: $ALL_PROVIDERS"
+    case " $ALL_PROVIDERS " in
+        *" $INVOKER "*) ;;
+        *) die "this session's provider reads as '$INVOKER', which is not one of: $ALL_PROVIDERS. A name that matches none would leave nobody out." ;;
+    esac
+    SELF_NOTE=""
     for p in $ALL_PROVIDERS; do
         if [[ "$p" != "$INVOKER" ]]; then independent="${independent:+$independent }$p"; fi
     done
     if [[ "$1" == "auto" ]]; then
-        case " $3 " in
-            *" high "*|*" workflow "*|*" doc "*) PROVIDERS=$independent ;;
-            *) PROVIDERS=$(least_used "$2" "$independent") ;;
-        esac
+        if [[ "$LEVEL" -ge 3 ]]; then
+            PROVIDERS=$independent
+        else
+            PROVIDERS=$(least_used "$2" "$independent")
+        fi
     else
         for p in ${1//,/ }; do
             case " $named " in
@@ -150,21 +301,27 @@ pick_providers() { # $1=request $2=role $3=tags → sets INVOKER, PROVIDERS
         done
     fi
     [[ -n "$PROVIDERS" ]] || die "no independent provider to run"
+    case " $PROVIDERS " in
+        *" $INVOKER "*) SELF_NOTE=" | self-review allowed" ;;
+    esac
 }
 
 model_of() { # $1=provider → the model its run uses, with @<effort> when one is set, for the ledger
-    local pinned="" cfg="" key="" found="" effort=""
-    case "$1" in
-        claude) pinned=${AGENT_TEAM_CLAUDE_MODEL:-opus}; effort=${AGENT_TEAM_CLAUDE_EFFORT:-} ;;
-        codex) pinned=${AGENT_TEAM_CODEX_MODEL:-}; effort=${AGENT_TEAM_CODEX_EFFORT:-}
-            cfg="${CODEX_HOME:-$HOME/.codex}/config.toml"; key=model ;;
-        kimi) pinned=${AGENT_TEAM_KIMI_MODEL:-}; effort=${AGENT_TEAM_KIMI_EFFORT:-}
-            cfg="$HOME/.kimi-code/config.toml"; key=default_model ;;
-    esac
-    if [[ -z "$pinned" && -n "$cfg" && -f "$cfg" ]]; then
-        found=$(sed -n "s/^$key *= *\"\\([^\"]*\\)\".*/\\1/p" "$cfg" | head -n 1)
+    local model effort cfg="" key="" found=""
+    model=$(provider_setting "$1" MODEL)
+    effort=$(provider_setting "$1" EFFORT)
+    if [[ -z "$model" ]]; then
+        case "$1" in
+            claude) model=opus ;;
+            codex) cfg="${CODEX_HOME:-$HOME/.codex}/config.toml"; key=model ;;
+            kimi) cfg="$HOME/.kimi-code/config.toml"; key=default_model ;;
+        esac
+        if [[ -n "$cfg" && -f "$cfg" ]]; then
+            found=$(sed -n "s/^$key *= *\"\\([^\"]*\\)\".*/\\1/p" "$cfg" | head -n 1)
+        fi
+        model=${model:-${found:-default}}
     fi
-    printf '%s' "${pinned:-${found:-default}}${effort:+@$effort}" | tr -d '| '
+    printf '%s' "$model${effort:+@$effort}" | tr -d '| '
 }
 
 brief_text() { grep -v '^<!--' "$BRIEFS/$1.md"; }
@@ -220,8 +377,8 @@ run_provider() { # $1=provider $2=answer file; reads BRIEF
     local model effort
     case "$1" in
         codex)
-            model=${AGENT_TEAM_CODEX_MODEL:-}
-            effort=${AGENT_TEAM_CODEX_EFFORT:-}
+            model=$(provider_setting codex MODEL)
+            effort=$(provider_setting codex EFFORT)
             if printf '%s' "$BRIEF" \
                 | ${GUARD[@]+"${GUARD[@]}"} codex exec -s read-only ${model:+-m "$model"} \
                     ${effort:+-c "model_reasoning_effort=$effort"} -o "$2" - \
@@ -232,17 +389,17 @@ run_provider() { # $1=provider $2=answer file; reads BRIEF
             return 1
             ;;
         kimi)
-            model=${AGENT_TEAM_KIMI_MODEL:-}
-            if [[ -n "${AGENT_TEAM_KIMI_EFFORT:-}" ]]; then
-                export KIMI_MODEL_THINKING_EFFORT=$AGENT_TEAM_KIMI_EFFORT
-            fi
+            model=$(provider_setting kimi MODEL)
+            effort=$(provider_setting kimi EFFORT)
+            if [[ -n "$effort" ]]; then export KIMI_MODEL_THINKING_EFFORT=$effort; fi
             ${GUARD[@]+"${GUARD[@]}"} kimi --agent-file "$BRIEFS/kimi-critic.md" \
                 ${model:+-m "$model"} -p "$BRIEF" >"$2" 2>&1
             ;;
         claude)
-            effort=${AGENT_TEAM_CLAUDE_EFFORT:-}
+            model=$(provider_setting claude MODEL)
+            effort=$(provider_setting claude EFFORT)
             if printf '%s' "$BRIEF" \
-                | ${GUARD[@]+"${GUARD[@]}"} claude -p --model "${AGENT_TEAM_CLAUDE_MODEL:-opus}" \
+                | ${GUARD[@]+"${GUARD[@]}"} claude -p --model "${model:-opus}" \
                     ${effort:+--effort "$effort"} \
                     --tools Read,Grep,Glob --no-session-persistence >"$2" 2>"$2.err"; then
                 return 0
@@ -261,13 +418,23 @@ answer_of() { # $1=raw output → what follows the last answer marker, or all of
          END { for (i = start + 1; i <= NR; i++) print line[i] }' "$1"
 }
 
+has_marker() { # $1=raw output
+    awk '{ t = $0; gsub(/^[^=A-Za-z0-9]+|[ \t`]+$/, "", t); if (t == "=== ANSWER ===") found = 1 }
+         END { exit !found }' "$1"
+}
+
+finding_ids() { # $1=answer file → F1,F3 in the order of first use
+    grep -oE '^[^A-Za-z0-9]*F[0-9]+ \[' "$1" | grep -oE 'F[0-9]+' | awk '!seen[$0]++' | tr '\n' ',' | sed 's/,$//'
+}
+
+# NO FINDINGS first: the red-team brief asks for the dropped attempts below
+# that line, and those carry finding numbers too.
 count_findings() { # $1=answer file
-    local n
-    n=$(grep -cE '^[^A-Za-z0-9]*F[0-9]+ \[' "$1" || true)
-    if [[ "$n" -gt 0 ]]; then
-        printf '%s' "$n"
-    elif grep -qE '^[^A-Za-z0-9]*NO FINDINGS[^A-Za-z0-9]*$' "$1"; then
-        printf '0'
+    local ids
+    if grep -qE '^[^A-Za-z0-9]*NO FINDINGS[^A-Za-z0-9]*$' "$1"; then printf '0'; return 0; fi
+    ids=$(finding_ids "$1" || true)
+    if [[ -n "$ids" ]]; then
+        printf '%s' "$ids" | awk -F, '{ printf "%d", NF }'
     else
         printf 'unparsed'
     fi
@@ -278,28 +445,36 @@ count_findings() { # $1=answer file
 tree_state() { # $1=dir; empty for a document that lives outside a repository
     local gitdir
     git -C "$1" rev-parse --git-dir >/dev/null 2>&1 || return 0
-    gitdir=$(git -C "$1" rev-parse --absolute-git-dir)
+    # The common directory: a linked worktree's own git directory holds no
+    # hooks and no config.
+    gitdir=$(cd "$1" && cd "$(git rev-parse --git-common-dir)" && pwd)
     git -C "$1" rev-parse HEAD 2>/dev/null || true
     git -C "$1" status --porcelain
     git -C "$1" diff | cksum
     git -C "$1" diff --cached | cksum
     (cd "$1" && git ls-files --others --exclude-standard -z | xargs -0 cksum 2>/dev/null || true) | cksum
-    # File contents, not a listing: `ls -la` shows the git directory's own
-    # mtime, which git moves whenever it refreshes the index.
-    find "$gitdir/hooks" -type f -exec cksum {} + 2>/dev/null | sort | cksum
-    cksum < "$gitdir/config"
+    # Each entry by itself, never the directory: its mtime moves whenever
+    # git refreshes the index. `ls -l` shows a symlink's target, which a
+    # checksum of regular files would miss.
+    find "$gitdir/hooks" ! -type d -exec ls -l {} + 2>/dev/null | sort | cksum
+    cat "$gitdir/config" "$gitdir/info/exclude" 2>/dev/null | cksum
 }
 
 WORK=""
 PIDS=""
 cleanup() {
     local entry
-    for entry in $PIDS; do kill "${entry%%:*}" 2>/dev/null || true; done
+    for entry in $PIDS; do
+        # The wrapper subshell first: its children are the provider (and
+        # `timeout`), which would otherwise outlive the run.
+        if command -v pkill >/dev/null 2>&1; then pkill -P "${entry%%:*}" 2>/dev/null || true; fi
+        kill "${entry%%:*}" 2>/dev/null || true
+    done
     if [[ -n "$WORK" ]]; then rm -rf "$WORK"; fi
 }
 
 run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDERS, TARGET
-    local role="$1" cwd="$2" p entry pid before after n run_id failed=0 today
+    local role="$1" cwd="$2" p entry pid before after n ids run_id failed=0 today
     case " $PROVIDERS " in
         *" kimi "*)
             if [[ "$(printf '%s' "$BRIEF" | wc -c | tr -d ' ')" -gt "$ARGV_MAX" ]]; then
@@ -321,6 +496,10 @@ run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDER
 
     echo "=== agent-team $role: $TARGET ==="
     echo "  run: $run_id"
+    echo "  level: $LEVEL (via $LEVEL_VIA: $LEVEL_WHY)"
+    if [[ ${#GUARD[@]} -eq 0 ]]; then
+        echo "  WARNING: no \`timeout\` on PATH, so the critics run with no time limit."
+    fi
     echo "  session provider: $INVOKER    critics: $PROVIDERS"
     echo "  sent: ${PAYLOAD_BYTES} bytes$([[ -n "$TRUNCATED" ]] && printf ' (TRUNCATED to %s)' "$MAX_BYTES")"
     if [[ "$role" != "consult" ]]; then
@@ -338,12 +517,18 @@ run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDER
         if wait "$pid"; then
             answer_of "$WORK/$p.out" > "$WORK/$p.answer"
             cat "$WORK/$p.answer"
+            if ! has_marker "$WORK/$p.out"; then
+                echo "  WARNING: $p gave no answer marker line; findings are counted over its whole output."
+            fi
             n=$(count_findings "$WORK/$p.answer")
+            ids=$(finding_ids "$WORK/$p.answer" || true)
+            if [[ "$n" == "0" || "$n" == "unparsed" ]]; then ids=""; fi
             if [[ "$n" == "unparsed" ]]; then
                 echo "  WARNING: $p answered with neither findings nor NO FINDINGS; recorded as unparsed."
             fi
-            printf -- '- %s | run | %s | %s | %s | %s | %s | findings=%s%s\n' \
-                "$today" "$run_id" "$role" "$p" "$(model_of "$p")" "$TARGET" "$n" "$SECRET_NOTE" >>"$LEDGER/$run_id.md"
+            printf -- '- %s | run | %s | %s | %s | %s | %s | findings=%s%s%s\n' \
+                "$today" "$run_id" "$role" "$p" "$(model_of "$p")" "$TARGET" "$n" "${ids:+ | ids=$ids}" \
+                "$SECRET_NOTE$LEVEL_NOTE$SELF_NOTE" >>"$WORK/ledger.lines"
             if [[ -n "${AGENT_TEAM_OUT:-}" ]]; then
                 mkdir -p "$AGENT_TEAM_OUT"
                 cp "$WORK/$p.out" "$AGENT_TEAM_OUT/$run_id-$role-$p.md"
@@ -359,11 +544,16 @@ run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDER
 
     after=$(tree_state "$cwd")
     if [[ "$before" != "$after" ]]; then
+        # Kept for the record, left out of every count.
+        if [[ -s "$WORK/ledger.lines" ]]; then
+            sed 's/$/ | tainted: working tree changed during the run/' "$WORK/ledger.lines" >>"$LEDGER/$run_id.md"
+        fi
         echo "ERROR: working tree changed during the run in $cwd. Critics are read-only; inspect \`git status\` before trusting anything above." >&2
         exit 1
     fi
+    if [[ -s "$WORK/ledger.lines" ]]; then cat "$WORK/ledger.lines" >>"$LEDGER/$run_id.md"; fi
     echo "Check each finding yourself, then record what it was worth:"
-    echo "  just agent-team outcome $run_id <provider> F<n> <confirmed|refuted|duplicate|unactionable> [note]"
+    echo "  just agent-team outcome $run_id <provider> F<n> <confirmed|refuted|duplicate|unactionable|accepted> [note]"
     exit "$failed"
 }
 
@@ -372,18 +562,22 @@ cmd_critique() { # $1=role $2=repo_dir $3=provider request
     require_ledger
     require_branch "$dir"
     tags=$(tier_of "$dir")
-    TARGET="$(repo_name "$dir")@$BRANCH"
-    pick_providers "$3" "$role" "$tags"
+    TARGET=$(target_of "$dir")
     PAYLOAD=$(git -C "$dir" diff origin/main...HEAD)
-    bound_payload
     subjects=$(git -C "$dir" log origin/main..HEAD --reverse --format='- %s')
+    # Before anything leaves, TypeSafe included, and on the whole diff.
+    guard_secrets "$PAYLOAD
+$subjects"
+    decide_level "$dir" "$tags" "$PAYLOAD"
+    LEVEL_NOTE=""
+    if [[ "$LEVEL_VIA" == "jev" ]]; then LEVEL_NOTE=" | level=$LEVEL via jev: $LEVEL_WHY"; fi
+    pick_providers "$3" "$role"
+    bound_payload
     if [[ "$(printf '%s' "$subjects" | wc -c | tr -d ' ')" -gt "$SUBJECTS_MAX" ]]; then
         subjects="$(head_bytes "$subjects" "$SUBJECTS_MAX")
 (subjects cut at $SUBJECTS_MAX bytes)"
         echo "  WARNING: commit subjects cut at $SUBJECTS_MAX bytes."
     fi
-    guard_secrets "$PAYLOAD
-$subjects"
     BRIEF=$(brief_text "$role")
     if [[ "$role" == "redteam" ]]; then
         case " $tags " in
@@ -418,10 +612,13 @@ cmd_consult() { # $1=file $2=provider request
     [[ -f "$file" ]] || die "no such document: $file"
     require_ledger
     TARGET="doc:$(basename "$file")"
-    pick_providers "$2" consult doc
     PAYLOAD=$(cat "$file")
-    bound_payload
     guard_secrets "$PAYLOAD"
+    LEVEL=3
+    LEVEL_WHY="a plan before code"
+    LEVEL_NOTE=""
+    pick_providers "$2" consult
+    bound_payload
     BRIEF="$(brief_text consult)
 
 === DOCUMENT ($(basename "$file")) ===
@@ -436,15 +633,31 @@ NOTE: the document was truncated at ${MAX_BYTES} of ${PAYLOAD_BYTES} bytes."
     run_critics consult "$(cd "$(dirname "$file")" && pwd)"
 }
 
+cmd_route() { # $1=repo_dir
+    local dir="$1" tags diff critics="one"
+    require_branch "$dir"
+    tags=$(tier_of "$dir")
+    diff=$(git -C "$dir" diff origin/main...HEAD)
+    guard_secrets "$diff
+$(git -C "$dir" log origin/main..HEAD --format='%s')"
+    decide_level "$dir" "$tags" "$diff"
+    if [[ "$LEVEL" -ge 3 ]]; then critics="all"; fi
+    if [[ "$LEVEL" -eq 0 ]]; then critics="none"; fi
+    printf 'tier: %s\nlevel: %s\nvia: %s\nwhy: %s\n' "$tags" "$LEVEL" "$LEVEL_VIA" "$LEVEL_WHY"
+    if [[ -n "$JEV_SHOWN" ]]; then printf 'jev: %s\n' "$JEV_SHOWN"; fi
+    printf 'critics: %s\n' "$critics"
+    if [[ "$LEVEL" -gt 0 ]]; then print_settings "$ALL_PROVIDERS"; fi
+}
+
 cmd_outcome() { # $1=run-id $2=provider $3=F<n> $4=result [note...]
-    local run_id="$1" provider="$2" finding="$3" result="$4" note run_line role model count file
+    local run_id="$1" provider="$2" finding="$3" result="$4" note run_line role model count ids file
     shift 4
     note=$(printf '%s' "${*:--}" | tr '|\n' '  ')
     require_ledger
     [[ "$finding" =~ ^F[1-9][0-9]*$ ]] || die "finding must be F<n>, counted from F1 (got '$finding')"
     case "$result" in
-        confirmed|refuted|duplicate|unactionable) ;;
-        *) die "outcome must be confirmed, refuted, duplicate or unactionable (got '$result')" ;;
+        confirmed|refuted|duplicate|unactionable|accepted) ;;
+        *) die "outcome must be confirmed, refuted, duplicate, unactionable or accepted (got '$result')" ;;
     esac
     case "$run_id" in
         r[0-9]*) ;;
@@ -459,7 +672,13 @@ cmd_outcome() { # $1=run-id $2=provider $3=F<n> $4=result [note...]
     role=$(printf '%s' "$run_line" | awk -F' [|] ' '{print $4}')
     model=$(printf '%s' "$run_line" | awk -F' [|] ' '{print $6}')
     count=$(printf '%s' "$run_line" | sed -n 's/.*findings=\([0-9]*\).*/\1/p')
-    if [[ -n "$count" && "${finding#F}" -gt "$count" ]]; then
+    ids=$(printf '%s' "$run_line" | sed -n 's/.* | ids=\([F0-9,]*\).*/\1/p')
+    if [[ -n "$ids" ]]; then
+        case ",$ids," in
+            *",$finding,"*) ;;
+            *) die "run $run_id by $provider has findings $ids; there is no $finding." ;;
+        esac
+    elif [[ -n "$count" && "${finding#F}" -gt "$count" ]]; then
         die "run $run_id by $provider had $count finding(s); there is no $finding."
     fi
     # Check and append are two steps; without this, two commands at once
@@ -487,14 +706,14 @@ cmd_score() {
             key = $4 " " $5 " " $6; seen[key] = 1; judged[key]++; got[key, $8]++
         }
         END {
-            printf "%-8s %-7s %-24s %4s %8s %9s %7s %9s %12s %4s\n",
-                "role", "critic", "model", "runs", "findings", "confirmed", "refuted", "duplicate", "unactionable", "open"
+            printf "%-8s %-7s %-24s %4s %8s %9s %7s %9s %12s %8s %4s\n",
+                "role", "critic", "model", "runs", "findings", "confirmed", "refuted", "duplicate", "unactionable", "accepted", "open"
             for (key in seen) {
                 split(key, k, " ")
                 open = findings[key] - judged[key]; if (open < 0) open = 0
-                printf "%-8s %-7s %-24s %4d %8d %9d %7d %9d %12d %4d\n", k[1], k[2], k[3],
+                printf "%-8s %-7s %-24s %4d %8d %9d %7d %9d %12d %8d %4d\n", k[1], k[2], k[3],
                     runs[key], findings[key], got[key, "confirmed"], got[key, "refuted"],
-                    got[key, "duplicate"], got[key, "unactionable"], open
+                    got[key, "duplicate"], got[key, "unactionable"], got[key, "accepted"], open
             }
         }'
 }
@@ -505,6 +724,10 @@ case "${1:-}" in
         require_branch "$2"
         tags=$(tier_of "$2")
         print_plan "$tags"
+        ;;
+    route)
+        [[ $# -eq 2 ]] || usage
+        cmd_route "$2"
         ;;
     review|redteam)
         [[ $# -ge 2 && $# -le 3 ]] || usage

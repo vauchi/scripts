@@ -1,0 +1,58 @@
+{
+  "runtime_behaviour": {
+    "type": "noul",
+    "instructions": "Does `diff` change what the code does when it runs?",
+    "criteria": {
+      "true": "A statement, condition, value, call or configuration setting that takes effect when the code runs is added, removed or changed",
+      "false": "Only comments, documentation, formatting or names change, with no effect when the code runs"
+    }
+  },
+  "outside_input": {
+    "type": "noul",
+    "instructions": "Does `diff` change how the code reads, parses or checks data that someone outside the project could supply?",
+    "criteria": {
+      "true": "Code that decodes or validates a network message, a scanned code, an imported or uploaded file, or text a user types is added or changed",
+      "false": "The changed code works on values the program made itself, or on the project's own source and configuration files"
+    }
+  },
+  "kept_state": {
+    "type": "noul",
+    "instructions": "Does `diff` add or change a value that the running program updates and then reads again later?",
+    "criteria": {
+      "true": "A counter, flag, timer, cache, session field or database row that the program changes while it runs and consults afterwards is added, or the code that updates or consults it changes",
+      "false": "The changed code only computes a result from its inputs, or the diff only changes fixed settings, constants or configuration files"
+    }
+  },
+  "secret_material": {
+    "type": "noul",
+    "instructions": "Does `diff` change how a key, password, token or other secret is made, stored, compared or erased?",
+    "criteria": {
+      "true": "Code that generates, derives, saves, loads, compares or wipes a cryptographic key, password, passphrase, seed or access token is added or changed",
+      "false": "The changed code does not handle secrets, or only passes one along unchanged"
+    }
+  },
+  "cryptography": {
+    "type": "noul",
+    "instructions": "Does `diff` change code that encrypts, decrypts, signs, verifies a signature or hashes data?",
+    "criteria": {
+      "true": "A call to, or the body of, an encryption, decryption, signing, signature-verification, key-derivation or hashing routine is added or changed",
+      "false": "No cryptographic routine is touched"
+    }
+  },
+  "concurrency": {
+    "type": "noul",
+    "instructions": "Does `diff` change code that can run at the same time as other code?",
+    "criteria": {
+      "true": "Threads, async tasks, locks, atomics, channels, parallel processes or signal handlers are added or changed, or the data they share is",
+      "false": "The changed code runs in one sequence with nothing else touching its data"
+    }
+  },
+  "weakens_check": {
+    "type": "noul",
+    "instructions": "Does `diff` make a test, lint rule, hook or CI job accept something it rejected before?",
+    "criteria": {
+      "true": "A test or assertion is deleted, skipped or loosened; a rule, advisory or path is ignored, excluded or disabled; a limit or baseline is raised; a failure is allowed",
+      "false": "Checks are added or tightened, or no check is changed"
+    }
+  }
+}
