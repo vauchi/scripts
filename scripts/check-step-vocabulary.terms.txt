@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Presentation terms a Gherkin step may not name (ADR-078 item 14; owner
+# decision 2026-12-01, vauchi/private#1470). check-step-vocabulary.sh
+# matches each line as a whole word, case-insensitive. A step states what
+# the person does or sees in domain words; which screen, button or toast
+# shows it is the shell's business.
+#
+# A form not listed here is not matched. The plural and verb forms below
+# are the ones the features carried on 2026-12-01.
+#
+# Left out on 2026-12-01 as ambiguous (owner decision): press, page, tab.
+banner
+button
+buttons
+dialog
+icon
+icons
+menu
+screen
+screens
+tap
+tapped
+tapping
+taps
+toast
+toggle
+widget
