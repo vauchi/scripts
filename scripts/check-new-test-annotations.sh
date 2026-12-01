@@ -43,7 +43,24 @@ for revision in "$BASE" "$HEAD"; do
         exit 2
     fi
 done
-if ! git merge-base "$BASE" "$HEAD" >/dev/null 2>&1; then
+histories_meet() {
+    git merge-base "$BASE" "$HEAD" >/dev/null 2>&1
+}
+
+# A depth-1 CI clone holds both ends but none of the commits between
+# them, so merge-base finds nothing on a long branch (vauchi/private#1477).
+# Fetch the missing history in bounded steps before failing closed.
+if ! histories_meet && [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+    base_commit=$(git rev-parse --verify "${BASE}^{commit}")
+    head_commit=$(git rev-parse --verify "${HEAD}^{commit}")
+    for deepen in --deepen=64 --deepen=256 --deepen=1024 --unshallow; do
+        git fetch --quiet "$deepen" origin "$base_commit" "$head_commit" 2>/dev/null || true
+        if histories_meet; then
+            break
+        fi
+    done
+fi
+if ! histories_meet; then
     echo "ERROR: $BASE and $HEAD share no history here; the gate did not run"
     exit 2
 fi
