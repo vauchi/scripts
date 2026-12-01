@@ -9,11 +9,13 @@ not reported.
 
 List at most 6 attempts, the most damaging first, each in exactly this shape:
 
+```text
 F<n> [<path>:<line>] <the property you break, one sentence>
   Attack: <the input or the ordered steps>
   Wrong outcome: <what happens, and what should have happened>
   Replay: <a test sketch or command someone can run to see it>
   Refute: <the one observation that would prove this attempt fails>
+```
 
 Where to look first:
 

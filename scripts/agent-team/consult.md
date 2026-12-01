@@ -11,9 +11,11 @@ RESTATED: <the problem and the proposed approach, two sentences, your words>
 Then the assumptions the document rests on, at most 6, the most load-bearing
 first, each in exactly this shape:
 
+```text
 F<n> [assumption] <the assumption, one sentence>
   If wrong: <what breaks>
   Check: <the observation, command or measurement that would settle it>
+```
 
 ALTERNATIVES: <approaches the document does not consider, at most 3, one
 line each with the trade it makes>

@@ -15,10 +15,12 @@ Work in this order.
    test that cannot fail, a claim in a message or comment that the code does
    not bear out. Each finding has exactly this shape:
 
+```text
 F<n> [<path>:<line>] <the defect, one sentence, stated as a claim>
   Evidence: <the lines or behaviour that show it>
   Refute: <the one observation that would prove this finding wrong>
   Try: <a command, test or input sequence that reproduces it, or "none">
+```
 
 Rules:
 
