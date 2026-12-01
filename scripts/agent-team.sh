@@ -324,7 +324,7 @@ model_of() { # $1=provider → the model its run uses, with @<effort> when one i
     printf '%s' "$model${effort:+@$effort}" | tr -d '| '
 }
 
-brief_text() { grep -v '^<!--' "$BRIEFS/$1.md"; }
+brief_text() { grep -v '^<!--' "$BRIEFS/$1.brief"; }
 
 # From a file, never `printf | head -c`: head exits at the cap and the
 # writer's SIGPIPE aborts the script on exactly the large inputs. The last
@@ -392,7 +392,7 @@ run_provider() { # $1=provider $2=answer file; reads BRIEF
             model=$(provider_setting kimi MODEL)
             effort=$(provider_setting kimi EFFORT)
             if [[ -n "$effort" ]]; then export KIMI_MODEL_THINKING_EFFORT=$effort; fi
-            ${GUARD[@]+"${GUARD[@]}"} kimi --agent-file "$BRIEFS/kimi-critic.md" \
+            ${GUARD[@]+"${GUARD[@]}"} kimi --agent-file "$BRIEFS/kimi-critic.agent" \
                 ${model:+-m "$model"} -p "$BRIEF" >"$2" 2>&1
             ;;
         claude)

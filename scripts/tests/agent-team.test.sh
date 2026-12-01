@@ -189,7 +189,7 @@ subject_line=$(line_of "$WORK/codex.prompt" 'the-author-subject')
 assert_eq "the author's description comes after the diff" "1" \
     "$([ -n "$diff_line" ] && [ -n "$subject_line" ] && [ "$diff_line" -lt "$subject_line" ] && echo 1 || echo 0)"
 assert_eq "codex runs in a read-only sandbox" "1" "$(file_has "$WORK/codex.args" '-s read-only')"
-assert_eq "kimi runs with the read-only agent file" "1" "$(file_has "$WORK/kimi.args" 'kimi-critic.md')"
+assert_eq "kimi runs with the read-only agent file" "1" "$(file_has "$WORK/kimi.args" 'kimi-critic.agent')"
 assert_eq "ledger: codex run with its finding count" "1" \
     "$(ledger | grep -cE '\| run \| r[0-9]+ \| review \| codex \| [^|]+ \| both@issue/1 \| findings=2( \||$)')"
 assert_eq "ledger: kimi finding counted behind its bullet" "1" \
