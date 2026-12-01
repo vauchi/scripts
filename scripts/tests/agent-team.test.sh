@@ -17,6 +17,11 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/home/.codex"
 export HOME="$WORK/home"
 unset CODEX_HOME
+# The script works out which provider the calling session is from its
+# environment; the suite states it, so a host that runs it inside an agent
+# session and a CI runner that does not see the same thing.
+unset CLAUDECODE VAUCHI_SESSION_ID
+export VAUCHI_AGENT=claude
 printf 'model = "stub-codex-model"\n' > "$HOME/.codex/config.toml"
 
 pass=0
@@ -75,6 +80,7 @@ cat > "$WORK/bin/kimi" <<EOF
 printf '%s\n' "\$*" > "$WORK/kimi.args"
 for a in "\$@"; do last="\$a"; done
 printf '%s' "\$last" > "$WORK/kimi.prompt"
+printf '%s' "\${KIMI_MODEL_THINKING_EFFORT:-unset}" > "$WORK/kimi.effort"
 [ -f "$WORK/kimi.touch" ] && printf 'x\n' > "\$(cat "$WORK/kimi.touch")"
 cat "$WORK/kimi.answer"
 EOF
@@ -151,6 +157,12 @@ assert_eq "a hook: workflow" "1" "$(has "$out" 'tier: workflow')"
 assert_eq "workflow: red team before MR" "1" "$(has "$out" 'before-mr: review redteam')"
 run tier "$WORK/both"
 assert_eq "protocol path and CI file: both tiers" "1" "$(has "$out" 'tier: high workflow')"
+new_repo ci-template ci-templates/reuse.yml
+run tier "$WORK/ci-template"
+assert_eq "an included CI template: workflow" "1" "$(has "$out" 'tier: workflow')"
+new_repo ci-dotdir .gitlab/ci/lint.yml
+run tier "$WORK/ci-dotdir"
+assert_eq "a CI file under .gitlab/: workflow" "1" "$(has "$out" 'tier: workflow')"
 run tier "$WORK/rules"
 assert_eq "an agent rule in Markdown: workflow, not mechanical" "1" "$(has "$out" 'tier: workflow')"
 
@@ -164,6 +176,7 @@ assert_eq "the session's own provider did not run" "0" "$([ -f "$WORK/claude.arg
 assert_eq "diff reached the critic" "1" "$(file_has "$WORK/codex.prompt" '+changed-line-of vauchi-core/src/exchange/session.rs')"
 assert_eq "brief asks for intent from the diff" "1" "$(file_has "$WORK/codex.prompt" 'INTENT:')"
 assert_eq "brief asks for a refuting observation" "1" "$(file_has "$WORK/kimi.prompt" 'Refute:')"
+assert_eq "brief asks for the answer marker" "1" "$(file_has "$WORK/kimi.prompt" '=== ANSWER ===')"
 diff_line=$(line_of "$WORK/codex.prompt" '+changed-line-of')
 subject_line=$(line_of "$WORK/codex.prompt" 'the-author-subject')
 assert_eq "the author's description comes after the diff" "1" \
@@ -179,6 +192,12 @@ assert_eq "ledger: no config, model recorded as default" "1" "$(ledger | grep -c
 out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_KIMI_MODEL=pinned-kimi "$SCRIPT" review "$WORK/both" kimi 2>&1)"; rc=$?
 assert_eq "a pinned model is passed to the CLI" "1" "$(file_has "$WORK/kimi.args" '-m pinned-kimi')"
 assert_eq "a pinned model is recorded" "1" "$(ledger | grep -c '| kimi | pinned-kimi |')"
+assert_eq "no effort named: kimi keeps its configured effort" "unset" "$(cat "$WORK/kimi.effort")"
+reset
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_KIMI_EFFORT=low AGENT_TEAM_CODEX_EFFORT=medium "$SCRIPT" review "$WORK/both" 2>&1)"; rc=$?
+assert_eq "an effort for kimi reaches its call" "low" "$(cat "$WORK/kimi.effort")"
+assert_eq "an effort for codex reaches its call" "1" "$(file_has "$WORK/codex.args" 'model_reasoning_effort=medium')"
+assert_eq "the effort is recorded beside the model" "1" "$(ledger | grep -c '| codex | stub-codex-model@medium |')"
 
 reset
 run review "$WORK/plain"
@@ -238,6 +257,17 @@ run review "$WORK/both" kimi
 assert_eq "a critic that writes to the tree: exit 1" "1" "$rc"
 assert_eq "a critic that writes to the tree: named" "1" "$(has "$out" 'working tree changed during the run')"
 rm -f "$WORK/both/planted.txt"
+reset
+printf '%s' "$WORK/both/.git/hooks/pre-push" > "$WORK/kimi.touch"
+run review "$WORK/both" kimi
+assert_eq "a critic that plants a git hook: exit 1" "1" "$rc"
+rm -f "$WORK/both/.git/hooks/pre-push"
+reset
+printf 'before\n' > "$WORK/both/scratch-notes.txt"
+printf '%s' "$WORK/both/scratch-notes.txt" > "$WORK/kimi.touch"
+run review "$WORK/both" kimi
+assert_eq "a critic that overwrites an untracked file: exit 1" "1" "$rc"
+rm -f "$WORK/both/scratch-notes.txt"
 
 echo "--- credential guard ---"
 # Built from two halves so this file's own diff holds no token-shaped line.
@@ -253,6 +283,49 @@ assert_eq "token-shaped line: the token is not echoed" "0" "$(has "$out" "$token
 out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_SECRET_OK="test vector" "$SCRIPT" review "$WORK/leaky" 2>&1)"; rc=$?
 assert_eq "with a stated reason: runs" "0" "$rc"
 assert_eq "with a stated reason: the ledger keeps it" "1" "$(ledger | grep -c 'secret-guard-off: test vector')"
+
+echo "--- which provider is the session ---"
+reset
+out="$(env -u VAUCHI_AGENT PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" "$SCRIPT" review "$WORK/both" 2>&1)"; rc=$?
+assert_eq "session provider unknown: refused" "2" "$rc"
+assert_eq "session provider unknown: says what to set" "1" "$(has "$out" 'VAUCHI_AGENT')"
+assert_eq "session provider unknown: nothing called" "0" "$([ -f "$WORK/codex.args" ] && echo 1 || echo 0)"
+out="$(env -u VAUCHI_AGENT VAUCHI_SESSION_ID=codex-0123abcd PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" "$SCRIPT" review "$WORK/both" 2>&1)"; rc=$?
+assert_eq "a session the codex harness started: codex is left out" "0" "$(runs review codex)"
+assert_eq "a session the codex harness started: claude reviews" "1" "$(runs review claude)"
+reset
+out="$(env -u VAUCHI_AGENT VAUCHI_SESSION_ID=kimi-0123abcd CLAUDECODE=1 PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" "$SCRIPT" review "$WORK/both" 2>&1)"; rc=$?
+assert_eq "kimi started from inside a claude session: kimi is left out" "0" "$(runs review kimi)"
+reset
+out="$(env -u VAUCHI_AGENT CLAUDECODE=1 PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" "$SCRIPT" review "$WORK/both" 2>&1)"; rc=$?
+assert_eq "a claude session: claude is left out" "0" "$(runs review claude)"
+assert_eq "a claude session: the others review" "2" "$(runs review)"
+
+echo "--- provider list ---"
+reset
+run review "$WORK/both" codex,codex
+assert_eq "a provider named twice runs once" "1" "$(runs review codex)"
+
+echo "--- answer section ---"
+reset
+printf '%s\n' '• Thinking it over. I might report this:' '  F4 [a.rs:9] a line of reasoning, not a finding' \
+    '• === ANSWER ===' '  INTENT: adds a line' '  F1 [a.rs:1] the one real finding' > "$WORK/kimi.answer"
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_OUT="$WORK/saved" "$SCRIPT" review "$WORK/both" kimi 2>&1)"; rc=$?
+assert_eq "only findings after the answer marker count" "1" "$(ledger | grep -c 'findings=1$')"
+assert_eq "the reasoning before the marker is not shown" "0" "$(has "$out" 'a line of reasoning')"
+assert_eq "the answer is shown" "1" "$(has "$out" 'the one real finding')"
+assert_eq "the full output is kept when asked" "1" "$(cat "$WORK"/saved/*-review-kimi.md 2>/dev/null | grep -c 'a line of reasoning')"
+reset
+printf 'I cannot write NO FINDINGS because the diff was truncated.\n' > "$WORK/kimi.answer"
+run review "$WORK/both" kimi
+assert_eq "NO FINDINGS inside a sentence is not a zero" "1" "$(ledger | grep -c 'findings=unparsed$')"
+
+new_repo leaky-subject src/lib.rs
+git -C "$WORK/leaky-subject" commit -q --amend -m "feat: rotate $token"
+reset
+run review "$WORK/leaky-subject"
+assert_eq "token-shaped commit subject: refused" "2" "$rc"
+assert_eq "token-shaped commit subject: nothing sent" "0" "$([ -f "$WORK/codex.args" ] && echo 1 || echo 0)"
 
 echo "--- red team ---"
 reset
@@ -290,6 +363,14 @@ run review "$WORK/big" kimi
 assert_eq "kimi's prompt fits one argument" "1" \
     "$([ "$(wc -c < "$WORK/kimi.prompt" | tr -d ' ')" -lt 131072 ] && echo 1 || echo 0)"
 
+new_repo chatty src/lib.rs
+git -C "$WORK/chatty" commit -q --amend -m "feat: $(head -c 60000 /dev/zero | tr '\0' 'b')"
+reset
+run review "$WORK/chatty" kimi
+assert_eq "huge commit subjects: kimi's prompt still fits one argument" "1" \
+    "$([ -f "$WORK/kimi.prompt" ] && [ "$(wc -c < "$WORK/kimi.prompt" | tr -d ' ')" -lt 131072 ] && echo 1 || echo 0)"
+assert_eq "huge commit subjects: the caller is told they were cut" "1" "$(has "$out" 'subjects cut')"
+
 echo "--- outcome and score ---"
 reset
 run outcome r000000000000000 codex F1 confirmed "failing test added"
@@ -309,8 +390,15 @@ run outcome "$rid" codex F2 maybe
 assert_eq "an outcome outside the four: refused" "2" "$rc"
 run outcome "$rid" claude F1 refuted
 assert_eq "a provider that was not in the run: refused" "2" "$rc"
+run outcome "$rid" codex F0 confirmed
+assert_eq "F0: refused" "2" "$rc"
 run outcome "$rid" codex F2 refuted
-run outcome "$rid" kimi F1 duplicate
+for i in 1 2 3 4 5 6 7 8; do
+    PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" "$SCRIPT" outcome "$rid" kimi F1 duplicate "racer $i" >/dev/null 2>&1 &
+done
+wait
+assert_eq "eight outcome commands at once for one finding: one is recorded" "1" \
+    "$(ledger | grep -cE "\| outcome \| $rid \| review \| kimi \| [^|]+ \| F1 \|")"
 run score
 assert_eq "score: exit 0" "0" "$rc"
 codex_row=$(printf '%s\n' "$out" | grep -E '^review +codex ' | tr -s ' ')
