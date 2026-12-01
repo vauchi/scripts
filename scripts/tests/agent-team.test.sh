@@ -106,7 +106,7 @@ answers() {
 answers
 
 LEDGER="$WORK/ledger"
-ledger() { cat "$LEDGER"/r[0-9]*.md 2>/dev/null; }
+ledger() { cat "$LEDGER"/r[0-9]*.txt 2>/dev/null; }
 reset() {
     rm -rf "$LEDGER"; mkdir -p "$LEDGER"
     rm -f "$WORK"/*.args "$WORK"/*.prompt "$WORK/codex.fail" "$WORK/kimi.touch" "$WORK/kimi.link" "$WORK/kimi.sleep" "$WORK/kimi.pid"
@@ -459,7 +459,7 @@ printf '%s' "$WORK/both/.git/hooks/pre-push" > "$WORK/kimi.link"
 run review "$WORK/both" kimi
 assert_eq "a critic that plants a symlinked git hook: exit 1" "1" "$rc"
 rm -f "$WORK/both/.git/hooks/pre-push"
-assert_eq "a run on a changed tree is marked in its file" "1" "$(cat "$LEDGER"/r[0-9]*.md | grep -c 'tainted')"
+assert_eq "a run on a changed tree is marked in its file" "1" "$(cat "$LEDGER"/r[0-9]*.txt | grep -c 'tainted')"
 assert_eq "a run on a changed tree is left out of the counts" "0" "$(runs_counted review kimi)"
 reset
 mkdir -p "$WORK/both/.git/info"

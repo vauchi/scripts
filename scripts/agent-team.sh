@@ -60,7 +60,7 @@ require_ledger() {
     [[ -d "$LEDGER" ]] || die "findings ledger directory not found: $LEDGER (set AGENT_TEAM_LEDGER)"
 }
 
-ledger_lines() { cat "$LEDGER"/r[0-9]*.md 2>/dev/null | grep -v ' | tainted' || true; }
+ledger_lines() { cat "$LEDGER"/r[0-9]*.txt 2>/dev/null | grep -v ' | tainted' || true; }
 
 require_branch() { # $1=repo_dir → sets BRANCH
     git -C "$1" rev-parse --git-dir >/dev/null 2>&1 || die "not a git repo: $1"
@@ -546,12 +546,12 @@ run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDER
     if [[ "$before" != "$after" ]]; then
         # Kept for the record, left out of every count.
         if [[ -s "$WORK/ledger.lines" ]]; then
-            sed 's/$/ | tainted: working tree changed during the run/' "$WORK/ledger.lines" >>"$LEDGER/$run_id.md"
+            sed 's/$/ | tainted: working tree changed during the run/' "$WORK/ledger.lines" >>"$LEDGER/$run_id.txt"
         fi
         echo "ERROR: working tree changed during the run in $cwd. Critics are read-only; inspect \`git status\` before trusting anything above." >&2
         exit 1
     fi
-    if [[ -s "$WORK/ledger.lines" ]]; then cat "$WORK/ledger.lines" >>"$LEDGER/$run_id.md"; fi
+    if [[ -s "$WORK/ledger.lines" ]]; then cat "$WORK/ledger.lines" >>"$LEDGER/$run_id.txt"; fi
     echo "Check each finding yourself, then record what it was worth:"
     echo "  just agent-team outcome $run_id <provider> F<n> <confirmed|refuted|duplicate|unactionable|accepted> [note]"
     exit "$failed"
@@ -663,7 +663,7 @@ cmd_outcome() { # $1=run-id $2=provider $3=F<n> $4=result [note...]
         r[0-9]*) ;;
         *) die "run id must be r<digits>, as a run prints it (got '$run_id')" ;;
     esac
-    file="$LEDGER/$run_id.md"
+    file="$LEDGER/$run_id.txt"
     run_line=""
     if [[ -f "$file" ]]; then
         run_line=$(grep -F "| run | $run_id | " "$file" | grep -F " | $provider | " | tail -n 1 || true)
