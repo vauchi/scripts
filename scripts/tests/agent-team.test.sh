@@ -32,6 +32,7 @@ assert_eq() {
 }
 has() { if printf '%s' "$1" | grep -qF -- "$2"; then echo 1; else echo 0; fi; }
 file_has() { if grep -qF -- "$2" "$1" 2>/dev/null; then echo 1; else echo 0; fi; }
+runs() { ledger | grep -cE "\| run \| r[0-9]+ \| $1 \|${2:+ $2 \|}"; }
 line_of() { grep -nF -- "$2" "$1" 2>/dev/null | head -n 1 | cut -d: -f1; }
 
 # --- throwaway repos: origin/main plus a branch touching the given paths ---
@@ -91,9 +92,10 @@ answers() {
 }
 answers
 
-LEDGER="$WORK/ledger.md"
+LEDGER="$WORK/ledger"
+ledger() { cat "$LEDGER"/r[0-9]*.md 2>/dev/null; }
 reset() {
-    printf '# Agent findings ledger\n\n' > "$LEDGER"
+    rm -rf "$LEDGER"; mkdir -p "$LEDGER"
     rm -f "$WORK"/*.args "$WORK"/*.prompt "$WORK/codex.fail" "$WORK/kimi.touch"
     answers
 }
@@ -169,29 +171,29 @@ assert_eq "the author's description comes after the diff" "1" \
 assert_eq "codex runs in a read-only sandbox" "1" "$(file_has "$WORK/codex.args" '-s read-only')"
 assert_eq "kimi runs with the read-only agent file" "1" "$(file_has "$WORK/kimi.args" 'kimi-critic.md')"
 assert_eq "ledger: codex run with its finding count" "1" \
-    "$(grep -cE '\| run \| review \| codex \| [^|]+ \| both@issue/1 \| findings=2$' "$LEDGER")"
+    "$(ledger | grep -cE '\| run \| r[0-9]+ \| review \| codex \| [^|]+ \| both@issue/1 \| findings=2$')"
 assert_eq "ledger: kimi finding counted behind its bullet" "1" \
-    "$(grep -cE '\| run \| review \| kimi \| [^|]+ \| both@issue/1 \| findings=1$' "$LEDGER")"
-assert_eq "ledger: codex model read from its config" "1" "$(grep -c '| codex | stub-codex-model |' "$LEDGER")"
-assert_eq "ledger: no config, model recorded as default" "1" "$(grep -c '| kimi | default |' "$LEDGER")"
+    "$(ledger | grep -cE '\| run \| r[0-9]+ \| review \| kimi \| [^|]+ \| both@issue/1 \| findings=1$')"
+assert_eq "ledger: codex model read from its config" "1" "$(ledger | grep -c '| codex | stub-codex-model |')"
+assert_eq "ledger: no config, model recorded as default" "1" "$(ledger | grep -c '| kimi | default |')"
 out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_KIMI_MODEL=pinned-kimi "$SCRIPT" review "$WORK/both" kimi 2>&1)"; rc=$?
 assert_eq "a pinned model is passed to the CLI" "1" "$(file_has "$WORK/kimi.args" '-m pinned-kimi')"
-assert_eq "a pinned model is recorded" "1" "$(grep -c '| kimi | pinned-kimi |' "$LEDGER")"
+assert_eq "a pinned model is recorded" "1" "$(ledger | grep -c '| kimi | pinned-kimi |')"
 
 reset
 run review "$WORK/plain"
-assert_eq "standard tier: one critic only" "1" "$(grep -c '| run | review |' "$LEDGER")"
-assert_eq "standard tier: first in order with an empty ledger" "1" "$(grep -c '| run | review | codex |' "$LEDGER")"
+assert_eq "standard tier: one critic only" "1" "$(runs review)"
+assert_eq "standard tier: first in order with an empty ledger" "1" "$(runs review codex)"
 run review "$WORK/plain"
-assert_eq "standard tier: the provider with fewer runs goes next" "1" "$(grep -c '| run | review | kimi |' "$LEDGER")"
+assert_eq "standard tier: the provider with fewer runs goes next" "1" "$(runs review kimi)"
 
 reset
 out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" VAUCHI_AGENT=codex "$SCRIPT" review "$WORK/both" 2>&1)"; rc=$?
 assert_eq "from a Codex session: exit 0" "0" "$rc"
-assert_eq "from a Codex session: claude reviews" "1" "$(grep -c '| run | review | claude |' "$LEDGER")"
-assert_eq "from a Codex session: codex does not" "0" "$(grep -c '| run | review | codex |' "$LEDGER")"
+assert_eq "from a Codex session: claude reviews" "1" "$(runs review claude)"
+assert_eq "from a Codex session: codex does not" "0" "$(runs review codex)"
 assert_eq "claude gets read tools only" "1" "$(file_has "$WORK/claude.args" '--tools Read,Grep,Glob')"
-assert_eq "claude: NO FINDINGS counts as zero" "1" "$(grep -c '| run | review | claude | [^|]* | both@issue/1 | findings=0$' "$LEDGER")"
+assert_eq "claude: NO FINDINGS counts as zero" "1" "$(ledger | grep -cE '\| run \| r[0-9]+ \| review \| claude \| [^|]+ \| both@issue/1 \| findings=0$')"
 
 reset
 run review "$WORK/both" claude
@@ -204,7 +206,7 @@ assert_eq "self-review when explicitly allowed: exit 0" "0" "$rc"
 reset
 printf 'It all looks fine to me.\n' > "$WORK/kimi.answer"
 run review "$WORK/both" kimi
-assert_eq "answer in no known shape: recorded as unparsed" "1" "$(grep -c 'findings=unparsed$' "$LEDGER")"
+assert_eq "answer in no known shape: recorded as unparsed" "1" "$(ledger | grep -c 'findings=unparsed$')"
 assert_eq "answer in no known shape: says so" "1" "$(has "$out" 'neither findings nor NO FINDINGS')"
 
 reset
@@ -213,7 +215,7 @@ run review "$WORK/both"
 assert_eq "one critic fails to run: exit 1" "1" "$rc"
 assert_eq "the other critic's answer is still shown" "1" "$(has "$out" 'kimi finding one')"
 assert_eq "the failure is shown" "1" "$(has "$out" 'codex exploded')"
-assert_eq "a failed run is not in the ledger" "0" "$(grep -c '| run | review | codex |' "$LEDGER")"
+assert_eq "a failed run is not in the ledger" "0" "$(runs review codex)"
 
 reset
 out="$(PATH="$WORK/bin:/usr/bin:/bin" AGENT_TEAM_LEDGER="$LEDGER" VAUCHI_AGENT=nobody AGENT_TEAM_PROVIDERS_ALL="codex kimi absent-cli" "$SCRIPT" review "$WORK/both" 2>&1)"; rc=$?
@@ -225,9 +227,9 @@ run review "$WORK/both" bogus
 assert_eq "unknown provider: exit 2" "2" "$rc"
 
 reset
-out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$WORK/absent.md" "$SCRIPT" review "$WORK/both" 2>&1)"; rc=$?
-assert_eq "no ledger file: exit 2" "2" "$rc"
-assert_eq "no ledger file: nothing called" "0" "$([ -f "$WORK/codex.args" ] && echo 1 || echo 0)"
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$WORK/absent" "$SCRIPT" review "$WORK/both" 2>&1)"; rc=$?
+assert_eq "no ledger directory: exit 2" "2" "$rc"
+assert_eq "no ledger directory: nothing called" "0" "$([ -f "$WORK/codex.args" ] && echo 1 || echo 0)"
 
 echo "--- working tree guard ---"
 reset
@@ -250,7 +252,7 @@ assert_eq "token-shaped line: nothing sent" "0" "$([ -f "$WORK/codex.args" ] && 
 assert_eq "token-shaped line: the token is not echoed" "0" "$(has "$out" "$token")"
 out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_SECRET_OK="test vector" "$SCRIPT" review "$WORK/leaky" 2>&1)"; rc=$?
 assert_eq "with a stated reason: runs" "0" "$rc"
-assert_eq "with a stated reason: the ledger keeps it" "1" "$(grep -c 'secret-guard-off: test vector' "$LEDGER")"
+assert_eq "with a stated reason: the ledger keeps it" "1" "$(ledger | grep -c 'secret-guard-off: test vector')"
 
 echo "--- red team ---"
 reset
@@ -258,7 +260,7 @@ run redteam "$WORK/both"
 assert_eq "red team: exit 0" "0" "$rc"
 assert_eq "red team brief asks for a replay" "1" "$(file_has "$WORK/codex.prompt" 'Replay:')"
 assert_eq "workflow tier adds the workflow attack list" "1" "$(file_has "$WORK/codex.prompt" 'without meeting its intent')"
-assert_eq "ledger: red team run" "1" "$(grep -c '| run | redteam | codex |' "$LEDGER")"
+assert_eq "ledger: red team run" "1" "$(runs redteam codex)"
 reset
 run redteam "$WORK/core-proto"
 assert_eq "protocol-only change: no workflow attack list" "0" "$(file_has "$WORK/codex.prompt" 'without meeting its intent')"
@@ -268,10 +270,10 @@ reset
 printf 'PLAN-MARKER: derive the key from the day token\n' > "$WORK/plan.md"
 run consult "$WORK/plan.md"
 assert_eq "consult: exit 0" "0" "$rc"
-assert_eq "consult: every independent provider" "2" "$(grep -c '| run | consult |' "$LEDGER")"
+assert_eq "consult: every independent provider" "2" "$(runs consult)"
 assert_eq "consult: the document reached the critic" "1" "$(file_has "$WORK/kimi.prompt" 'PLAN-MARKER')"
 assert_eq "consult: brief asks what would change the advice" "1" "$(file_has "$WORK/kimi.prompt" 'WOULD CHANGE')"
-assert_eq "consult: target is the document" "2" "$(grep -c '| doc:plan.md |' "$LEDGER")"
+assert_eq "consult: target is the document" "2" "$(ledger | grep -c '| doc:plan.md |')"
 run consult "$WORK/no-such-file.md"
 assert_eq "consult on a missing file: exit 2" "2" "$rc"
 
@@ -290,21 +292,25 @@ assert_eq "kimi's prompt fits one argument" "1" \
 
 echo "--- outcome and score ---"
 reset
-run outcome review codex "$WORK/both" F1 confirmed "failing test added"
+run outcome r000000000000000 codex F1 confirmed "failing test added"
 assert_eq "outcome with no recorded run: exit 2" "2" "$rc"
 run review "$WORK/both"
-run outcome review codex "$WORK/both" F1 confirmed "failing test added"
+rid=$(printf '%s\n' "$out" | sed -n 's/^  run: \(r[0-9]*\)$/\1/p' | head -n 1)
+assert_eq "a run prints its id" "1" "$([ -n "$rid" ] && echo 1 || echo 0)"
+run outcome "$rid" codex F1 confirmed "failing test added"
 assert_eq "outcome: exit 0" "0" "$rc"
-assert_eq "outcome: appended with the run's model" "1" \
-    "$(grep -cE '\| outcome \| review \| codex \| [^|]+ \| both@issue/1 \| F1 \| confirmed \| failing test added$' "$LEDGER")"
-run outcome review codex "$WORK/both" F1 refuted
+assert_eq "outcome: appended with the run's role and model" "1" \
+    "$(ledger | grep -cE "\| outcome \| $rid \| review \| codex \| stub-codex-model \| F1 \| confirmed \| failing test added\$")"
+run outcome "$rid" codex F1 refuted
 assert_eq "a second outcome for one finding: refused" "2" "$rc"
-run outcome review codex "$WORK/both" F3 refuted
+run outcome "$rid" codex F3 refuted
 assert_eq "a finding number the run never had: refused" "2" "$rc"
-run outcome review codex "$WORK/both" F2 maybe
+run outcome "$rid" codex F2 maybe
 assert_eq "an outcome outside the four: refused" "2" "$rc"
-run outcome review codex "$WORK/both" F2 refuted
-run outcome review kimi "$WORK/both" F1 duplicate
+run outcome "$rid" claude F1 refuted
+assert_eq "a provider that was not in the run: refused" "2" "$rc"
+run outcome "$rid" codex F2 refuted
+run outcome "$rid" kimi F1 duplicate
 run score
 assert_eq "score: exit 0" "0" "$rc"
 codex_row=$(printf '%s\n' "$out" | grep -E '^review +codex ' | tr -s ' ')
