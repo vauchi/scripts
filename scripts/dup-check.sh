@@ -58,7 +58,7 @@ template_var() {
 
 # The one value a jscpd flag takes in every jscpd command of the template.
 template_flag() {
-    values=$(grep -o -e "$1 [0-9][0-9]*" "$TEMPLATE" | sort -u)
+    values=$(grep -v '^[[:space:]]*#' "$TEMPLATE" | grep -o -e "$1 [0-9][0-9]*" | sort -u)
     [ -n "$values" ] && [ "$(printf '%s\n' "$values" | wc -l | tr -d ' ')" = 1 ] \
         || die "cannot read one value of $1 from $TEMPLATE"
     printf '%s\n' "${values#"$1 "}"
