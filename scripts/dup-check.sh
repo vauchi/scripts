@@ -10,8 +10,12 @@
 #
 # Judges COMMITTED state: <repo-dir>'s HEAD against <base-ref>, the way
 # the job judges a merge request's head against the default branch. A
-# dirty working tree is warned about, not scanned. The base ref is read
-# as it is locally; fetch it first for CI's view of main.
+# HEAD that does not contain <base-ref> is judged as its merge with it,
+# what a merged-result pipeline or a rebase would see (git 2.38 or later:
+# merge-tree --write-tree). A merge that conflicts, or whose common
+# history a shallow clone lacks, is not guessed at (exit 2). A dirty
+# working tree is warned about, not scanned. The base ref is read as it
+# is locally; fetch it first for CI's view of main.
 #
 # The jscpd version, formats, ignore list and thresholds are read from
 # ci-templates/duplication.yml, the job's own definition, so the two
@@ -107,22 +111,63 @@ fi
 # diff.noprefix or diff.algorithm cannot change the diff the ratchet reads.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
-echo "dup-check: $repo committed HEAD $(git -C "$repo" rev-parse --short "$head") against $base_ref $(git -C "$repo" rev-parse --short "$base") (jscpd $version)"
-if [ -n "$(git -C "$repo" status --porcelain)" ]; then
-    echo "dup-check: WARNING: $repo has uncommitted changes; they are not judged, commit them to check them"
-fi
-
 # A repository borrowing the source's objects, not `git clone --shared`:
 # a clone of a shallow source copies only what its branches reach, which
-# can leave the base out.
+# can leave the base out. Objects the merge below writes stay in it.
 tree="$work/tree"
 objects=$(cd "$repo" && cd "$(git rev-parse --git-path objects)" && pwd)
 shallow=$(cd "$repo" && cd "$(git rev-parse --git-path objects)/.." && pwd)/shallow
 git init -q "$tree"
 printf '%s\n' "$objects" > "$tree/.git/objects/info/alternates"
 [ ! -f "$shallow" ] || cp "$shallow" "$tree/.git/shallow"
+
+git_has_merge_tree() {
+    git_version=$(git --version | sed -n 's/^git version \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')
+    [ -n "$git_version" ] || return 1
+    major=${git_version%%.*}
+    minor=${git_version#*.}
+    [ "$major" -gt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -ge 38 ]; }
+}
+
+short_head=$(git -C "$repo" rev-parse --short "$head")
+short_base=$(git -C "$repo" rev-parse --short "$base")
+judged="$head"
+if git -C "$tree" merge-base --is-ancestor "$base" "$head"; then
+    echo "dup-check: $repo committed HEAD $short_head against $base_ref $short_base (jscpd $version)"
+else
+    git_has_merge_tree \
+        || die "$(git --version) cannot merge HEAD with $base_ref without a checkout; git 2.38 or later has merge-tree --write-tree (or rebase onto $base_ref)"
+    if ! git -C "$tree" merge-base "$base" "$head" > /dev/null; then
+        [ ! -f "$shallow" ] \
+            || die "HEAD and $base_ref share no commit in this shallow clone, so their merge cannot be computed; fetch their history (git -C $repo fetch --unshallow origin)"
+        die "HEAD and $base_ref have no common history; there is no merge to judge"
+    fi
+    merge_rc=0
+    git -C "$tree" merge-tree --write-tree --name-only "$base" "$head" \
+        > "$work/merge.txt" 2>&1 || merge_rc=$?
+    case "$merge_rc" in
+        0) ;;
+        1)
+            sed '1,/^$/d' "$work/merge.txt" >&2
+            conflicts=$(sed -e '1d' -e '/^$/,$d' "$work/merge.txt" | sort -u | tr '\n' ' ')
+            die "HEAD and $base_ref conflict in ${conflicts% }; no merge to judge: rebase onto $base_ref, resolve, and run again"
+            ;;
+        *)
+            cat "$work/merge.txt" >&2
+            die "git merge-tree could not merge HEAD with $base_ref (exit $merge_rc)"
+            ;;
+    esac
+    judged=$(git -C "$tree" -c user.name=dup-check -c user.email=dup-check@example.invalid \
+        commit-tree "$(head -n 1 "$work/merge.txt")" -p "$base" -p "$head" \
+        -m "dup-check: merge of HEAD and $base_ref")
+    echo "dup-check: HEAD does not contain $base_ref; judging their merge, as a merged-result pipeline does"
+    echo "dup-check: $repo merge of HEAD $short_head and $base_ref $short_base against $base_ref $short_base (jscpd $version)"
+fi
+if [ -n "$(git -C "$repo" status --porcelain)" ]; then
+    echo "dup-check: WARNING: $repo has uncommitted changes; they are not judged, commit them to check them"
+fi
 git -C "$tree" update-ref refs/remotes/origin/dup-check-base "$base"
-git -C "$tree" checkout -q --detach "$head"
+git -C "$tree" checkout -q --detach "$judged"
 
 run_jscpd() {
     dir="$1"; output="$2"; shift 2
@@ -140,8 +185,8 @@ mkdir "$work/main"
 git -C "$tree" archive "$base" | tar -x -C "$work/main"
 run_jscpd "$work/main" "$work/main-report"
 
-git -C "$tree" diff --name-status -M "$base" "$head" > "$work/name-status.txt"
-git -C "$tree" diff -U0 -M "$base" "$head" > "$work/line-shifts.diff"
+git -C "$tree" diff --name-status -M "$base" "$judged" > "$work/name-status.txt"
+git -C "$tree" diff -U0 -M "$base" "$judged" > "$work/line-shifts.diff"
 
 rc=0
 python3 "$NEW_CLONES" \
