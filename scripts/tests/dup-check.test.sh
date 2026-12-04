@@ -96,6 +96,13 @@ run_check env DUP_CHECK_TEMPLATE="$WORK/drift.yml" bash "$SCRIPT" "$WORK/drift" 
 assert_eq "missing setting exits 2" 2 "$rc"
 assert_contains "names the missing setting" "JSCPD_VERSION" "$out"
 
+echo "── a setting named only in a comment: refuses to run ──"
+sed -e 's/--min-lines 10/--min-lines=10/g' "$TEMPLATE" > "$WORK/comment.yml"
+printf '    # was --min-lines 10\n' >> "$WORK/comment.yml"
+run_check env DUP_CHECK_TEMPLATE="$WORK/comment.yml" bash "$SCRIPT" "$WORK/drift" HEAD
+assert_eq "a commented value is not a setting" 2 "$rc"
+assert_contains "names the flag it could not read" "one value of --min-lines" "$out"
+
 echo "── no node on PATH: refuses to run and says what to install ──"
 shim="$WORK/no-node-bin"
 mkdir "$shim"
