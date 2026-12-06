@@ -94,6 +94,35 @@ run_commit_msg_case "commit-msg blocks conflict markers on merge commit" "notes.
 run_commit_msg_case "commit-msg blocks conflict markers on fixup commit" "notes.txt" "$conflict" "fixup! chore: prev" block
 run_commit_msg_case "commit-msg allows clean staged file" "notes.txt" "resolved" "chore: resolve" allow
 
+# Non-default conflict-marker-size (e.g. 12 characters; review F8).
+OURS12="<<<<<<""<<<<<< HEAD"
+THEIRS12=">>>>>>"">>>>>> ae428c1f"
+conflict12=$(printf '%s\n%s\n%s\n%s\n%s\n' "$OURS12" "15" "$MID" "12" "$THEIRS12")
+run_commit_msg_case "commit-msg blocks 12-char conflict markers" "notes.txt" "$conflict12" "chore: resolve" block
+
+# Renamed file containing conflict markers (status R; review F6).
+rename_repo=$(mktemp -d)
+git -C "$rename_repo" init --quiet -b main
+git -C "$rename_repo" config user.email t@example.com
+git -C "$rename_repo" config user.name Test
+git -C "$rename_repo" config commit.gpgsign false
+for i in 1 2 3 4 5 6 7 8 9 10; do printf 'stable line %s\n' "$i"; done > "$rename_repo/old.txt"
+git -C "$rename_repo" add old.txt
+git -C "$rename_repo" commit --quiet --no-verify -m "chore: base"
+git -C "$rename_repo" mv old.txt new.txt
+printf '%s\n' "$conflict" >> "$rename_repo/new.txt"
+git -C "$rename_repo" add new.txt
+printf 'chore: rename\n' > "$rename_repo/.git/COMMIT_EDITMSG"
+rename_out=$( (cd "$rename_repo" && bash "$DIR/hooks/prepare-commit-msg" "$rename_repo/.git/COMMIT_EDITMSG") 2>&1 )
+rename_rc=$?
+if [ "$rename_rc" -ne 0 ] && printf '%s' "$rename_out" | grep -q 'conflict marker'; then
+    pass=$((pass + 1)); echo "  PASS  prepare-commit-msg blocks conflict markers in renamed file"
+else
+    fail=$((fail + 1)); echo "  FAIL  prepare-commit-msg blocks conflict markers in renamed file (exit $rename_rc)"
+    printf '%s\n' "$rename_out" | tail -5
+fi
+rm -rf "$rename_repo"
+
 # End-to-end: `git rebase --continue` skips pre-commit, so commit-msg must
 # reject a staged file that still contains conflict markers.
 rebase_repo=$(mktemp -d)

@@ -1518,7 +1518,7 @@ fi
 
 run_scenario_names_check() {
     local repo_root="$1" workspace_root="$2" merge_base="$3" branch="$4"
-    local scenario_script features_dir
+    local scenario_script features_dir features_check_dir features_tmp="" status=0
     [[ -n "$branch" && "$branch" != "main" ]] || return 0
     [[ -n "$merge_base" ]] || return 0
     scenario_script="$workspace_root/scripts/scripts/check-implemented-scenarios.py"
@@ -1529,15 +1529,26 @@ run_scenario_names_check() {
     if [[ ! -f "$scenario_script" || ! -d "$features_dir" ]]; then
         return 0
     fi
+    features_check_dir="$features_dir"
+    if git -C "$features_dir" rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
+        # Match CI's quality:scenario-names (features origin/main, not uncommitted
+        # local edits in the sibling features checkout; review F5).
+        features_tmp=$(mktemp -d)
+        git -C "$features_dir" archive origin/main | tar -x -C "$features_tmp"
+        features_check_dir="$features_tmp"
+    fi
     echo ""
     echo "Checking @scenario annotations against features/..."
-    if ! python3 "$scenario_script" --features "$features_dir" --added-since "$merge_base" "$repo_root"; then
+    if ! python3 "$scenario_script" --features "$features_check_dir" --added-since "$merge_base" "$repo_root"; then
         echo ""
         echo "BLOCKED: Added @scenario annotations name no scenario in features/."
         echo "  The CI gate (quality:scenario-names) would also block this MR."
-        return 1
+        status=1
     fi
-    return 0
+    if [[ -n "$features_tmp" ]]; then
+        rm -rf "$features_tmp"
+    fi
+    return "$status"
 }
 
 if [[ -n "$BRANCH" && "$BRANCH" != "main" ]]; then

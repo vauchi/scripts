@@ -15,11 +15,11 @@
 check_staged_conflict_markers() {
     local marker_hits="" staged_path hits
     while IFS= read -r -d '' staged_path; do
-        hits=$(git show ":$staged_path" 2>/dev/null | grep -I -n -E '^(<{7}|>{7})( |$)' || true)
+        hits=$(git show ":$staged_path" 2>/dev/null | grep -I -n -E '^(<{7,}|>{7,})( |$)' || true)
         if [[ -n "$hits" ]]; then
             marker_hits+="$(printf '%s\n' "$hits" | sed "s|^|  $staged_path:|")"$'\n'
         fi
-    done < <(git diff --cached --name-only --diff-filter=ACM -z)
+    done < <(git diff --cached --name-only --diff-filter=ACMR -z)
     if [[ -n "$marker_hits" ]]; then
         echo "ERROR: conflict markers in staged files — resolve the merge before committing:" >&2
         printf '%s' "$marker_hits" >&2

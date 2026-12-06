@@ -380,7 +380,7 @@ run_provider() { # $1=provider $2=answer file; reads BRIEF
             model=$(provider_setting codex MODEL)
             effort=$(provider_setting codex EFFORT)
             if printf '%s' "$BRIEF" \
-                | ${GUARD[@]+"${GUARD[@]}"} codex exec -s read-only ${SNAPSHOT_DIR:+--skip-git-repo-check} \
+                | ${GUARD[@]+"${GUARD[@]}"} codex exec -s read-only ${ISOLATED_SNAPSHOT:+--skip-git-repo-check} \
                     ${model:+-m "$model"} \
                     ${effort:+-c "model_reasoning_effort=$effort"} -o "$2" - \
                 >/dev/null 2>"$2.err"; then
@@ -462,9 +462,14 @@ tree_state() { # $1=dir; empty for a document that lives outside a repository
 }
 
 WORK=""
-SNAPSHOT_DIR=""
+ISOLATED_SNAPSHOT=""
 LOCKFILE=""
+LOCKDIR=""
 PIDS=""
+release_lock() {
+    if [[ -n "$LOCKFILE" ]]; then rm -f "$LOCKFILE"; LOCKFILE=""; fi
+    if [[ -n "$LOCKDIR" ]]; then rmdir "$LOCKDIR" 2>/dev/null || true; LOCKDIR=""; fi
+}
 cleanup() {
     local entry
     for entry in $PIDS; do
@@ -473,9 +478,11 @@ cleanup() {
         if command -v pkill >/dev/null 2>&1; then pkill -P "${entry%%:*}" 2>/dev/null || true; fi
         kill "${entry%%:*}" 2>/dev/null || true
     done
-    if [[ -n "$LOCKFILE" ]]; then rm -f "$LOCKFILE"; fi
-    if [[ -n "$SNAPSHOT_DIR" ]]; then chmod -R u+w "$SNAPSHOT_DIR" 2>/dev/null || true; fi
-    if [[ -n "$WORK" ]]; then rm -rf "$WORK"; fi
+    release_lock
+    if [[ -n "$WORK" ]]; then
+        chmod -R u+w "$WORK" 2>/dev/null || true
+        rm -rf "$WORK"
+    fi
 }
 
 run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDERS, TARGET
@@ -495,8 +502,9 @@ run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDER
         fi
     done
     WORK=$(mktemp -d)
-    SNAPSHOT_DIR=""
+    ISOLATED_SNAPSHOT=""
     LOCKFILE=""
+    LOCKDIR=""
     trap cleanup EXIT INT TERM
     today=$(date +%Y-%m-%d)
     run_id="r$(date +%y%m%d%H%M%S)$(printf '%05d' $(($$ % 100000)))"
@@ -505,17 +513,24 @@ run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDER
         gitdir=$(cd "$cwd" && cd "$(git rev-parse --git-common-dir)" && pwd)
     fi
     if [[ "$role" != "consult" && -n "$gitdir" ]]; then
-        # Export committed HEAD into a read-only snapshot so critics never see
-        # uncommitted working-tree files and cannot write to their cwd even if
-        # a provider sandbox fails.
-        SNAPSHOT_DIR="$WORK/tree"
-        mkdir -p "$SNAPSHOT_DIR"
-        git -C "$cwd" archive HEAD | tar -x -C "$SNAPSHOT_DIR"
-        chmod -R a-w "$SNAPSHOT_DIR"
-        run_cwd="$SNAPSHOT_DIR"
+        # Export committed HEAD into a per-provider read-only snapshot so
+        # critics never see uncommitted working-tree files, cannot write to
+        # their cwd, and cannot cross-contaminate sibling providers (review F7).
+        ISOLATED_SNAPSHOT=1
+        git -C "$cwd" archive -o "$WORK/head.tar" HEAD
+        for p in $PROVIDERS; do
+            mkdir -p "$WORK/tree-$p"
+            tar -xf "$WORK/head.tar" -C "$WORK/tree-$p"
+            chmod -R a-w "$WORK/tree-$p"
+        done
+        rm -f "$WORK/head.tar"
     fi
     if [[ -n "$gitdir" ]]; then
-        LOCKFILE="$gitdir/agent-team-critic.lock"
+        # Per-run lockfile under a shared directory so overlapping critic runs
+        # in the same repo/worktree never unlink each other's lock (review F3).
+        LOCKDIR="$gitdir/agent-team-critic.locks"
+        mkdir -p "$LOCKDIR"
+        LOCKFILE="$LOCKDIR/$run_id.lock"
         printf 'pid=%s\nrun=%s\nrole=%s\nrepo=%s\n' "$$" "$run_id" "$role" "$cwd" > "$LOCKFILE"
     fi
 
@@ -533,6 +548,8 @@ run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDER
     echo ""
 
     for p in $PROVIDERS; do
+        run_cwd="$cwd"
+        if [[ -n "$ISOLATED_SNAPSHOT" ]]; then run_cwd="$WORK/tree-$p"; fi
         ( cd "$run_cwd" && run_provider "$p" "$WORK/$p.out" ) &
         PIDS="$PIDS $!:$p"
     done
@@ -566,7 +583,7 @@ run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDER
         echo ""
     done
     PIDS=""
-    if [[ -n "$LOCKFILE" ]]; then rm -f "$LOCKFILE"; LOCKFILE=""; fi
+    release_lock
 
     after=$(tree_state "$cwd")
     if [[ "$before" != "$after" ]]; then

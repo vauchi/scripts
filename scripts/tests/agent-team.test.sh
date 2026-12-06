@@ -71,6 +71,7 @@ mkdir -p "$WORK/bin"
 cat > "$WORK/bin/codex" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" > "$WORK/codex.args"
+pwd > "$WORK/codex.cwd"
 outfile=""; prev=""
 for a in "\$@"; do
     if [ "\$prev" = "-o" ]; then outfile="\$a"; fi
@@ -84,6 +85,7 @@ cat > "$WORK/bin/kimi" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" > "$WORK/kimi.args"
 pwd > "$WORK/kimi.cwd"
+ls -ld . | awk '{print \$1}' > "$WORK/kimi.cwd_mode"
 [ -f "uncommitted-secret.txt" ] && printf 'leaked\n' > "$WORK/kimi.saw_uncommitted"
 [ -f "$WORK/kimi.probe_write" ] && { ( touch "./write-probe" 2>/dev/null && printf 'writable\n' > "$WORK/kimi.cwd_writable" ) || true; }
 for a in "\$@"; do last="\$a"; done
@@ -634,38 +636,46 @@ assert_eq "review when TypeSafe fails: no critic called" "0" "$([ -f "$WORK/code
 
 echo "--- isolated read-only snapshot and critic lock ---"
 reset
-rm -f "$WORK/kimi.cwd" "$WORK/kimi.saw_uncommitted" "$WORK/kimi.cwd_writable" "$WORK/kimi.probe_write"
+rm -f "$WORK/kimi.cwd" "$WORK/codex.cwd" "$WORK/kimi.cwd_mode" "$WORK/kimi.saw_uncommitted" "$WORK/kimi.cwd_writable" "$WORK/kimi.probe_write"
 : > "$WORK/kimi.probe_write"
 printf 'dirty-only\n' > "$WORK/both/uncommitted-secret.txt"
 run review "$WORK/both" kimi,codex
 rm -f "$WORK/kimi.probe_write" "$WORK/both/write-probe"
 assert_eq "review runs cleanly with dirty untracked file present" "0" "$rc"
 assert_eq "critic runs in an isolated snapshot, not the live repo" "0" "$([ "$(cat "$WORK/kimi.cwd" 2>/dev/null)" = "$(cd "$WORK/both" && pwd)" ] && echo 1 || echo 0)"
+assert_eq "each provider gets its own snapshot directory" "0" "$([ "$(cat "$WORK/kimi.cwd" 2>/dev/null)" = "$(cat "$WORK/codex.cwd" 2>/dev/null)" ] && echo 1 || echo 0)"
 assert_eq "critic snapshot omits uncommitted working-tree files" "0" "$([ -f "$WORK/kimi.saw_uncommitted" ] && echo 1 || echo 0)"
-assert_eq "critic snapshot cwd is read-only" "0" "$([ -f "$WORK/kimi.cwd_writable" ] && echo 1 || echo 0)"
+# Check mode bits (works under root in Docker CI as well as non-root; review F2).
+assert_eq "critic snapshot cwd has no write bits" "0" "$(grep -c 'w' "$WORK/kimi.cwd_mode" 2>/dev/null || true)"
+if [ "$(id -u)" -ne 0 ]; then
+    assert_eq "non-root write to snapshot cwd fails" "0" "$([ -f "$WORK/kimi.cwd_writable" ] && echo 1 || echo 0)"
+fi
 assert_eq "codex receives --skip-git-repo-check in archive snapshot" "1" "$(file_has "$WORK/codex.args" '--skip-git-repo-check')"
-assert_eq "critic lockfile is removed after run finishes" "0" "$([ -f "$WORK/both/.git/agent-team-critic.lock" ] && echo 1 || echo 0)"
+assert_eq "critic lockdir is removed after run finishes" "0" "$([ -d "$WORK/both/.git/agent-team-critic.locks" ] && echo 1 || echo 0)"
 rm -f "$WORK/both/uncommitted-secret.txt"
 
-# While a critic is running, the repo's git common dir carries a live lockfile
-# so editor hooks can block edits before they taint the run; signal cleanup
-# removes it.
+# While a critic is running, the repo's git common dir carries a per-run
+# lockfile so editor hooks can block edits, and overlapping runs never remove
+# each other's lockfile (review F3).
 reset
 : > "$WORK/kimi.sleep"
 PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" "$SCRIPT" review "$WORK/both" kimi >/dev/null 2>&1 &
 runner_pid=$!
 lock_seen=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    if [ -f "$WORK/both/.git/agent-team-critic.lock" ]; then
+    if ls "$WORK/both/.git/agent-team-critic.locks"/r*.lock >/dev/null 2>&1; then
         lock_seen=1
         break
     fi
     sleep 0.1
 done
-assert_eq "live critic run creates agent-team-critic.lock" "1" "$lock_seen"
+assert_eq "live critic run creates per-run lockfile" "1" "$lock_seen"
+# Overlapping fast codex run finishes without removing the sleeping kimi run's lock.
+PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" "$SCRIPT" review "$WORK/both" codex >/dev/null 2>&1
+assert_eq "overlapping run finishing keeps other live lock intact" "1" "$(ls "$WORK/both/.git/agent-team-critic.locks"/r*.lock >/dev/null 2>&1 && echo 1 || echo 0)"
 kill -TERM "$runner_pid" 2>/dev/null || true
 wait "$runner_pid" 2>/dev/null || true
-assert_eq "SIGTERM cleanup removes agent-team-critic.lock" "0" "$([ -f "$WORK/both/.git/agent-team-critic.lock" ] && echo 1 || echo 0)"
+assert_eq "SIGTERM cleanup removes per-run lockfile and empty lockdir" "0" "$(ls "$WORK/both/.git/agent-team-critic.locks"/r*.lock >/dev/null 2>&1 && echo 1 || echo 0)"
 
 echo "--- usage ---"
 run

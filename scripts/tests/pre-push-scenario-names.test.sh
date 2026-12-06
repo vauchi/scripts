@@ -72,13 +72,32 @@ check() {
     fi
 }
 
-bad_repo=$(make_repo repo_bad "// @scenario: contact_exchange :: Nonexistent scenario name")
-good_repo=$(make_repo repo_good "// @scenario: contact_exchange :: Exchange cards in person")
+# Assembled at runtime so this test file itself does not trigger
+# check-implemented-scenarios.py on the scripts repo (review F1).
+TAG="@scen""ario"
+bad_repo=$(make_repo repo_bad "// $TAG: contact_exchange :: Nonexistent scenario name")
+good_repo=$(make_repo repo_good "// $TAG: contact_exchange :: Exchange cards in person")
 internal_repo=$(make_repo repo_internal "// @internal")
 
-check "unknown @scenario annotation is blocked" 1 "$bad_repo" "$work/ws"
-check "existing @scenario annotation passes" 0 "$good_repo" "$work/ws"
+check "unknown annotation is blocked" 1 "$bad_repo" "$work/ws"
+check "existing annotation passes" 0 "$good_repo" "$work/ws"
 check "@internal annotation passes" 0 "$internal_repo" "$work/ws"
+
+# Uncommitted local scenarios in a git features checkout do not bypass the
+# local gate (matches CI's features origin/main archive; review F5).
+mkdir -p "$work/ws_git/scripts/scripts" "$work/ws_git/features"
+ln -s "$DIR/scripts/check-implemented-scenarios.py" "$work/ws_git/scripts/scripts/check-implemented-scenarios.py"
+git -C "$work/ws_git/features" init -q -b main
+git -C "$work/ws_git/features" config user.email t@example.com
+git -C "$work/ws_git/features" config user.name Test
+git -C "$work/ws_git/features" config commit.gpgsign false
+cp "$work/ws/features/contact_exchange.feature" "$work/ws_git/features/contact_exchange.feature"
+git -C "$work/ws_git/features" add contact_exchange.feature
+git -C "$work/ws_git/features" commit -q -m "chore: base features"
+git -C "$work/ws_git/features" update-ref refs/remotes/origin/main HEAD
+printf '\n  Scenario: Uncommitted local only\n    Given local\n' >> "$work/ws_git/features/contact_exchange.feature"
+uncommitted_repo=$(make_repo repo_uncommitted "// $TAG: contact_exchange :: Uncommitted local only")
+check "uncommitted local scenario is rejected against features origin/main" 1 "$uncommitted_repo" "$work/ws_git"
 
 # When features/ is absent (standalone repo clone), the check skips cleanly.
 mkdir -p "$work/ws_nofeat/scripts/scripts"
