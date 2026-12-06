@@ -380,7 +380,8 @@ run_provider() { # $1=provider $2=answer file; reads BRIEF
             model=$(provider_setting codex MODEL)
             effort=$(provider_setting codex EFFORT)
             if printf '%s' "$BRIEF" \
-                | ${GUARD[@]+"${GUARD[@]}"} codex exec -s read-only ${model:+-m "$model"} \
+                | ${GUARD[@]+"${GUARD[@]}"} codex exec -s read-only ${SNAPSHOT_DIR:+--skip-git-repo-check} \
+                    ${model:+-m "$model"} \
                     ${effort:+-c "model_reasoning_effort=$effort"} -o "$2" - \
                 >/dev/null 2>"$2.err"; then
                 return 0
@@ -461,6 +462,8 @@ tree_state() { # $1=dir; empty for a document that lives outside a repository
 }
 
 WORK=""
+SNAPSHOT_DIR=""
+LOCKFILE=""
 PIDS=""
 cleanup() {
     local entry
@@ -470,11 +473,14 @@ cleanup() {
         if command -v pkill >/dev/null 2>&1; then pkill -P "${entry%%:*}" 2>/dev/null || true; fi
         kill "${entry%%:*}" 2>/dev/null || true
     done
+    if [[ -n "$LOCKFILE" ]]; then rm -f "$LOCKFILE"; fi
+    if [[ -n "$SNAPSHOT_DIR" ]]; then chmod -R u+w "$SNAPSHOT_DIR" 2>/dev/null || true; fi
     if [[ -n "$WORK" ]]; then rm -rf "$WORK"; fi
 }
 
 run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDERS, TARGET
     local role="$1" cwd="$2" p entry pid before after n ids run_id failed=0 today
+    local gitdir="" run_cwd="$cwd"
     case " $PROVIDERS " in
         *" kimi "*)
             if [[ "$(printf '%s' "$BRIEF" | wc -c | tr -d ' ')" -gt "$ARGV_MAX" ]]; then
@@ -489,10 +495,29 @@ run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDER
         fi
     done
     WORK=$(mktemp -d)
+    SNAPSHOT_DIR=""
+    LOCKFILE=""
     trap cleanup EXIT INT TERM
     today=$(date +%Y-%m-%d)
     run_id="r$(date +%y%m%d%H%M%S)$(printf '%05d' $(($$ % 100000)))"
     before=$(tree_state "$cwd")
+    if git -C "$cwd" rev-parse --git-dir >/dev/null 2>&1; then
+        gitdir=$(cd "$cwd" && cd "$(git rev-parse --git-common-dir)" && pwd)
+    fi
+    if [[ "$role" != "consult" && -n "$gitdir" ]]; then
+        # Export committed HEAD into a read-only snapshot so critics never see
+        # uncommitted working-tree files and cannot write to their cwd even if
+        # a provider sandbox fails.
+        SNAPSHOT_DIR="$WORK/tree"
+        mkdir -p "$SNAPSHOT_DIR"
+        git -C "$cwd" archive HEAD | tar -x -C "$SNAPSHOT_DIR"
+        chmod -R a-w "$SNAPSHOT_DIR"
+        run_cwd="$SNAPSHOT_DIR"
+    fi
+    if [[ -n "$gitdir" ]]; then
+        LOCKFILE="$gitdir/agent-team-critic.lock"
+        printf 'pid=%s\nrun=%s\nrole=%s\nrepo=%s\n' "$$" "$run_id" "$role" "$cwd" > "$LOCKFILE"
+    fi
 
     echo "=== agent-team $role: $TARGET ==="
     echo "  run: $run_id"
@@ -508,7 +533,7 @@ run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDER
     echo ""
 
     for p in $PROVIDERS; do
-        ( cd "$cwd" && run_provider "$p" "$WORK/$p.out" ) &
+        ( cd "$run_cwd" && run_provider "$p" "$WORK/$p.out" ) &
         PIDS="$PIDS $!:$p"
     done
     for entry in $PIDS; do
@@ -541,6 +566,7 @@ run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDER
         echo ""
     done
     PIDS=""
+    if [[ -n "$LOCKFILE" ]]; then rm -f "$LOCKFILE"; LOCKFILE=""; fi
 
     after=$(tree_state "$cwd")
     if [[ "$before" != "$after" ]]; then

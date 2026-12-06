@@ -12,6 +12,16 @@
 
 set -euo pipefail
 
+# Staged conflict markers must be blocked on every commit path, including
+# Merge / fixup! commits and `git rebase --continue` (which skips pre-commit;
+# 2026-12-03-rebase-loop-committed-conflict-markers).
+CONFLICT_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/check-conflict-markers.sh"
+if [ -f "$CONFLICT_LIB" ]; then
+    # shellcheck source=lib/check-conflict-markers.sh
+    source "$CONFLICT_LIB"
+    check_staged_conflict_markers || exit 1
+fi
+
 MSG_FILE="$1"
 SUBJECT=$(head -n 1 "$MSG_FILE")
 

@@ -1511,6 +1511,46 @@ if [[ -f "$REPO_ROOT/Cargo.toml" || -f "${REPO_ROOT}/src-tauri/Cargo.toml" ]]; t
     fi
 fi
 
+# ─── Scenario-names gate (matches CI quality:scenario-names) ─────────
+# Runs OUTSIDE the stamp skip guard and for every repo on a feature branch
+# when sibling features/ is present (~0.3s locally; prevents pushing invalid
+# @scenario: annotations that only fail in CI — core!2525, core!2547).
+
+run_scenario_names_check() {
+    local repo_root="$1" workspace_root="$2" merge_base="$3" branch="$4"
+    local scenario_script features_dir
+    [[ -n "$branch" && "$branch" != "main" ]] || return 0
+    [[ -n "$merge_base" ]] || return 0
+    scenario_script="$workspace_root/scripts/scripts/check-implemented-scenarios.py"
+    features_dir="$workspace_root/features"
+    if ! command -v python3 >/dev/null 2>&1; then
+        return 0
+    fi
+    if [[ ! -f "$scenario_script" || ! -d "$features_dir" ]]; then
+        return 0
+    fi
+    echo ""
+    echo "Checking @scenario annotations against features/..."
+    if ! python3 "$scenario_script" --features "$features_dir" --added-since "$merge_base" "$repo_root"; then
+        echo ""
+        echo "BLOCKED: Added @scenario annotations name no scenario in features/."
+        echo "  The CI gate (quality:scenario-names) would also block this MR."
+        return 1
+    fi
+    return 0
+}
+
+if [[ -n "$BRANCH" && "$BRANCH" != "main" ]]; then
+    SCENARIO_WORKSPACE_ROOT="$(dirname "$REPO_ROOT")"
+    SCENARIO_ORIGIN_MAIN=$(git -C "$REPO_ROOT" rev-parse origin/main 2>/dev/null || true)
+    if [[ -n "$SCENARIO_ORIGIN_MAIN" ]]; then
+        SCENARIO_MERGE_BASE=$(git -C "$REPO_ROOT" merge-base HEAD "$SCENARIO_ORIGIN_MAIN" 2>/dev/null || true)
+        if [[ -n "$SCENARIO_MERGE_BASE" ]]; then
+            run_scenario_names_check "$REPO_ROOT" "$SCENARIO_WORKSPACE_ROOT" "$SCENARIO_MERGE_BASE" "$BRANCH" || exit 1
+        fi
+    fi
+fi
+
 # ─── Generic presentation boundary ratchet ───────────────────────────
 
 HUMBLE_WORKSPACE_ROOT="$(dirname "$REPO_ROOT")"

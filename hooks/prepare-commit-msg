@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Guard `git rebase --continue`, `git cherry-pick --continue`, and `git merge`
+# against committing unresolved conflict markers. Git's sequencer skips both
+# `pre-commit` and `commit-msg` on `git rebase --continue`, but fires
+# `prepare-commit-msg` before creating the commit
+# (2026-12-03-rebase-loop-committed-conflict-markers).
+
+set -euo pipefail
+
+CONFLICT_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/check-conflict-markers.sh"
+if [ -f "$CONFLICT_LIB" ]; then
+    # shellcheck source=lib/check-conflict-markers.sh
+    source "$CONFLICT_LIB"
+    check_staged_conflict_markers || exit 1
+fi
