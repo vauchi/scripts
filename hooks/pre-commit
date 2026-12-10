@@ -245,15 +245,19 @@ fi
 # offers a hybrid ML-KEM group, and deletes no line doing it
 # (vauchi/private#1564). The check reads the whole repository: the
 # rustls feature that decides the order lives in Cargo.toml, not in the
-# staged file. A check that cannot run blocks the commit as a finding
-# does.
-KX_SCRIPT="$(git rev-parse --show-toplevel 2>/dev/null)/../scripts/scripts/check-tls-key-exchange.py"
-if [[ -f "$KX_SCRIPT" ]] && command -v python3 &> /dev/null; then
-    if ! KX_OUT=$(python3 "$KX_SCRIPT" --empty-ok "$(git rev-parse --show-toplevel)" 2>&1); then
-        echo ""
-        echo "$KX_OUT"
-        exit 1
-    fi
+# staged file. It judges the staged content. The check lives beside this
+# hook (core.hooksPath points here); when it or python3 is missing the
+# commit is blocked as by a finding.
+KX_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../scripts/check-tls-key-exchange.py"
+if [[ ! -f "$KX_SCRIPT" ]] || ! command -v python3 &> /dev/null; then
+    echo ""
+    echo "ERROR: VRS07 cannot run: it needs python3 and $KX_SCRIPT"
+    exit 1
+fi
+if ! KX_OUT=$(python3 "$KX_SCRIPT" --empty-ok --staged "$(git rev-parse --show-toplevel)" 2>&1); then
+    echo ""
+    echo "$KX_OUT"
+    exit 1
 fi
 
 # ============================================================
