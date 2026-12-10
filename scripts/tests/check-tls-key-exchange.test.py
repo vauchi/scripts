@@ -56,6 +56,24 @@ LISTS = [
     ("Java", "Tls.kt",
      'System.setProperty("jdk.tls.namedGroups", "x25519, secp256r1")',
      'System.setProperty("jdk.tls.namedGroups", "X25519MLKEM768, x25519")'),
+    ("Envoy as JSON", "envoy.json",
+     '{"tls_params": {"ecdh_curves": ["X25519", "P-256"]}}',
+     '{"tls_params": {"ecdh_curves": ["X25519MLKEM768", "X25519"]}}'),
+    ("Node as JSON", "tls.json",
+     '{"ecdhCurve": "X25519:prime256v1"}',
+     '{"ecdhCurve": "X25519MLKEM768:X25519"}'),
+    ("JSX", "server.jsx",
+     'export const options = { ecdhCurve: "X25519:prime256v1" };',
+     'export const options = { ecdhCurve: "X25519MLKEM768:X25519" };'),
+    ("a file named like the check", "src/tls-key-exchange.js",
+     'tls.createServer({ ecdhCurve: "X25519" })',
+     'tls.createServer({ ecdhCurve: "X25519MLKEM768:X25519" })'),
+    ("the hybrid group named in a comment only", "src/tls.rs",
+     "provider.kx_groups = vec![/* X25519MLKEM768 */ kx_group::X25519];",
+     "provider.kx_groups = vec![/* first */ kx_group::X25519MLKEM768, kx_group::X25519];"),
+    ("the hybrid group named in a trailing comment only", "site.conf",
+     "ssl_ecdh_curve X25519:prime256v1; # not X25519MLKEM768",
+     "ssl_ecdh_curve X25519MLKEM768:X25519; # hybrid first"),
     ("load balancer", "lb.tf",
      'ssl_policy = "ELBSecurityPolicy-2016-08"',
      'ssl_policy = "ELBSecurityPolicy-TLS13-1-2-PQ-2025-09"'),
@@ -73,6 +91,11 @@ NOT_A_LIST = [
     ("a comparison", "src/t.rs", "assert!(a.kx_groups == b.kx_groups);"),
     ("the runtime's own list", "src/t.rs", "let p = CryptoProvider { kx_groups: DEFAULT_KX_GROUPS.to_vec(), ..base };"),
     ("prose", "notes.md", 'ecdhCurve: "X25519:prime256v1"'),
+    ("Node's own default by name", "server.js", "tls.createServer({ ecdhCurve: tls.DEFAULT_ECDH_CURVE })"),
+    ("Node's own default by value", "server.js", 'tls.createServer({ ecdhCurve: "auto" })'),
+    ("a commented-out list", "src/t.rs", "// provider.kx_groups = vec![kx_group::X25519];"),
+    ("a commented-out directive", "site.conf", "    # ssl_ecdh_curve X25519:prime256v1;"),
+    ("a URL beside a hybrid-first list", "probe.sh", "openssl s_client -connect https://host -groups X25519MLKEM768"),
 ]
 
 
@@ -115,9 +138,13 @@ class KeyExchangeGate(unittest.TestCase):
                 self.assertEqual(code, 0, said)
 
     def test_editing_a_provider_s_list_in_place_fails_whatever_it_names(self):
-        text = "provider.kx_groups.retain(|group| group.name() != NamedGroup::X25519MLKEM768);"
-        code, said = self.check(self.tree({"src/tls.rs": text}))
-        self.assertEqual((code, "VRS07 [narrow]" in said), (1, True), said)
+        for name, text in [
+            ("on one line", "provider.kx_groups.retain(|group| group.name() != NamedGroup::X25519MLKEM768);"),
+            ("over two lines", "provider\n    .kx_groups\n    .retain(|group| group.name() == NamedGroup::X25519);"),
+        ]:
+            with self.subTest(name):
+                code, said = self.check(self.tree({"src/tls.rs": text}))
+                self.assertEqual((code, said.count("VRS07 [narrow]")), (1, 1), said)
 
     def test_an_exemption_holds_in_test_code_with_a_reason_only(self):
         classical = "let p = CryptoProvider { kx_groups: vec![kx_group::X25519], ..base };"
@@ -127,6 +154,10 @@ class KeyExchangeGate(unittest.TestCase):
             ("in a test, no reason", "tests/peer.rs", f"// PQ-KX-EXEMPT:\n{classical}", 1, "gives no reason"),
             ("in production", "src/tls.rs", f"// PQ-KX-EXEMPT: an old peer\n{classical}", 1, "outside test code"),
             ("a marker alone in production", "src/tls.rs", "// PQ-KX-EXEMPT: nothing follows", 1, "outside test code"),
+            ("in a Rust file's own test module", "src/tls.rs",
+             f"pub fn config() {{}}\n#[cfg(test)]\nmod tests {{\n    // PQ-KX-EXEMPT: classical-only peer\n    {classical}\n}}", 0, ""),
+            ("above a Rust file's test module", "src/tls.rs",
+             f"// PQ-KX-EXEMPT: an old peer\n{classical}\n#[cfg(test)]\nmod tests {{}}", 1, "outside test code"),
         ]
         for name, path, text, want, phrase in cases:
             with self.subTest(name):
@@ -144,6 +175,10 @@ class KeyExchangeGate(unittest.TestCase):
             ("target dependency", "[target.'cfg(unix)'.dependencies]\nrustls = { version = \"0.23\", default-features = false }", 1, "without `prefer-post-quantum`"),
             ("the ring provider", '[dependencies]\nrustls = { version = "0.23", features = ["ring"] }', 1, "ring provider"),
             ("ureq's ring feature", '[dependencies]\nureq = { version = "3", features = ["rustls"] }', 1, "rustls-no-provider"),
+            ("renamed, the ring provider", '[dependencies]\ntransport = { package = "rustls", version = "0.23", features = ["ring"] }', 1, "ring provider"),
+            ("renamed, no feature", '[dependencies]\ntls = { package = "rustls", version = "0.23", default-features = false }', 1, "without `prefer-post-quantum`"),
+            ("a member adding ring to the workspace's rustls", '[dependencies]\nrustls = { workspace = true, features = ["ring"] }', 1, "ring provider"),
+            ("ring through tokio-rustls", '[dependencies]\ntokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }', 1, "ring provider"),
             ("default features", '[dependencies]\nrustls = "0.23"', 0, ""),
             ("default features, table", '[dependencies]\nrustls = { version = "0.23", features = ["tls12"] }', 0, ""),
             ("inherited from the workspace", "[dependencies]\nrustls = { workspace = true }", 0, ""),
@@ -155,6 +190,59 @@ class KeyExchangeGate(unittest.TestCase):
                 (root / "Cargo.toml").write_text(manifest + "\n", encoding="utf-8")
                 code, said = self.check(root)
                 self.assertEqual((code, phrase in said), (want, True), said)
+
+    def test_a_file_that_is_not_utf8_is_still_read(self):
+        root = self.tree({})
+        (root / "site.conf").write_bytes(b"\xff\n    ssl_ecdh_curve X25519:prime256v1;\n")
+        code, said = self.check(root)
+        self.assertEqual((code, "site.conf:2: VRS07 [list]" in said), (1, True), said)
+
+    def test_evidence_trees_are_not_read(self):
+        manifest = '[dependencies]\nrustls = { version = "0.23", default-features = false }'
+        for folder in ("docs/investigations/2026-01-01-x/poc", "docs/historical/old", "archive/2025"):
+            with self.subTest(folder):
+                code, said = self.check(self.tree({f"{folder}/Cargo.toml": manifest}))
+                self.assertEqual(code, 0, said)
+        code, said = self.check(self.tree({"crates/poc/Cargo.toml": manifest}))
+        self.assertEqual(code, 1, said)
+
+    def git(self, root, *arguments):
+        subprocess.run(["git", "-C", str(root), "-c", "user.email=t@example.com", "-c", "user.name=T", *arguments],
+                       check=True, capture_output=True)
+
+    def test_staged_content_is_what_is_judged(self):
+        classical = 'tls.createServer({ ecdhCurve: "X25519" })\n'
+        hybrid = 'tls.createServer({ ecdhCurve: "X25519MLKEM768:X25519" })\n'
+        for name, staged, working, want in [
+            ("a bad staged file, fixed in the working tree only", classical, hybrid, 1),
+            ("a good staged file, broken in the working tree only", hybrid, classical, 0),
+        ]:
+            with self.subTest(name):
+                root = self.tree({"server.js": staged.strip()})
+                self.git(root, "init", "--quiet")
+                self.git(root, "add", "-A")
+                (root / "server.js").write_text(working, encoding="utf-8")
+                ran = subprocess.run([sys.executable, str(CHECK), "--staged", str(root)], capture_output=True, text=True)
+                self.assertEqual((ran.returncode, (str(root / "server.js") + ":1:" in ran.stderr) == bool(want)),
+                                 (want, True), ran.stderr)
+
+    def test_staged_needs_a_git_repository(self):
+        ran = subprocess.run([sys.executable, str(CHECK), "--staged", str(self.tree({}))], capture_output=True, text=True)
+        self.assertEqual((ran.returncode, "cannot read the staged files" in ran.stderr), (2, True), ran.stderr)
+
+    def test_an_ignored_file_is_not_read_in_a_linked_work_tree_either(self):
+        root = self.tree({"src/lib.rs": "pub fn nothing() {}", ".gitignore": "scratch/"})
+        self.git(root, "init", "--quiet")
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "--quiet", "-m", "base")
+        linked = self.root / "linked"
+        self.git(root, "worktree", "add", "--quiet", str(linked))
+        for tree in (root, linked):
+            (tree / "scratch").mkdir()
+            (tree / "scratch" / "server.js").write_text('tls.createServer({ ecdhCurve: "X25519" })\n', encoding="utf-8")
+            with self.subTest(tree.name):
+                code, said = self.check(tree)
+                self.assertEqual(code, 0, said)
 
     def test_a_clean_tree_says_how_much_it_read(self):
         code, said = self.check(self.tree({"src/lib.rs": "pub fn nothing() {}"}))
