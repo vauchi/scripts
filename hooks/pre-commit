@@ -239,6 +239,24 @@ if [[ -n "$STAGED_RS_FOR_AEAD" ]]; then
 fi
 
 # ============================================================
+# 1.8. VRS07: no key-exchange list drops the hybrid post-quantum group
+# ============================================================
+# A hand-written TLS key-exchange list replaces a runtime default that
+# offers a hybrid ML-KEM group, and deletes no line doing it
+# (vauchi/private#1564). The check reads the whole repository: the
+# rustls feature that decides the order lives in Cargo.toml, not in the
+# staged file. A check that cannot run blocks the commit as a finding
+# does.
+KX_SCRIPT="$(git rev-parse --show-toplevel 2>/dev/null)/../scripts/scripts/check-tls-key-exchange.py"
+if [[ -f "$KX_SCRIPT" ]] && command -v python3 &> /dev/null; then
+    if ! KX_OUT=$(python3 "$KX_SCRIPT" --empty-ok "$(git rev-parse --show-toplevel)" 2>&1); then
+        echo ""
+        echo "$KX_OUT"
+        exit 1
+    fi
+fi
+
+# ============================================================
 # 2. Check Rust formatting
 # ============================================================
 echo "[2/4] Checking Rust formatting..."
