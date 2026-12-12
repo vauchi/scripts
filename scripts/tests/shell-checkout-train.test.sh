@@ -421,6 +421,25 @@ for copy in light full reuse shellcheck ci-lint; do
             CI_COMMIT_REF_NAME=main CI_COMMIT_SHA="$MAIN_SHA")"
 done
 
+# A branch name is data: git accepts pretty-format placeholders in one,
+# and the log prints them as they are.
+PLACEHOLDER_BRANCH='fmt-%H%n%h'
+git -C "$WORK/seed" push -q origin "feature:refs/heads/$PLACEHOLDER_BRANCH"
+for copy in light full reuse shellcheck ci-lint; do
+    assert_eq "$copy: the log prints a branch name with format placeholders as it is" \
+        "Checked out $BRANCH_SHA: the branch head, $PLACEHOLDER_BRANCH" \
+        "$(checkout_log "$copy" \
+            CI_MERGE_REQUEST_EVENT_TYPE=detached CI_MERGE_REQUEST_IID=7 \
+            CI_MERGE_REQUEST_SOURCE_BRANCH_NAME="$PLACEHOLDER_BRANCH" \
+            CI_COMMIT_REF_NAME="$PLACEHOLDER_BRANCH" CI_COMMIT_SHA="$BRANCH_SHA")"
+    assert_eq "$copy: the log prints a ref name with format placeholders as it is" \
+        "Checked out $BRANCH_SHA: the pipeline commit of $PLACEHOLDER_BRANCH" \
+        "$(checkout_log "$copy" \
+            CI_MERGE_REQUEST_EVENT_TYPE= CI_MERGE_REQUEST_IID= \
+            CI_MERGE_REQUEST_SOURCE_BRANCH_NAME= \
+            CI_COMMIT_REF_NAME="$PLACEHOLDER_BRANCH" CI_COMMIT_SHA="$BRANCH_SHA")"
+done
+
 for copy in light full reuse shellcheck ci-lint; do
     assert_eq "$copy: the log names the train car" \
         "Checked out $TRAIN_SHA: the train car, refs/merge-requests/7/train" \
