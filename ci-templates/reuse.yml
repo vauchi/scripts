@@ -80,32 +80,39 @@ lint:reuse:
         done
         return 1
       }
+      # fetch_ref is one text in all five checkout copies
+      # (scripts/tests/shell-checkout-train.test.sh); each job says here how
+      # it fetches.
+      _fetch_once() { _git_fetch_bounded origin "$1" --depth 20; }
+      _fetch_retrying() { fetch_with_retry "$1"; }
       fetch_ref() {
         if [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = "merge_train" ]; then
-          # Lint the car GitLab merges, as rust-base's fetch_ref does: the
-          # branch head is what the train rebases past (private#1214).
-          fetch_with_retry "refs/merge-requests/${CI_MERGE_REQUEST_IID}/train" || return 1
+          # The train car is main, the cars ahead and this branch: the tree
+          # GitLab merges. The branch head is what the train rebases past,
+          # and testing it let a car go green on a tree that never merged
+          # (private#1214).
+          _fetch_retrying "refs/merge-requests/${CI_MERGE_REQUEST_IID}/train" || return 1
           checked_out_as="the train car, refs/merge-requests/${CI_MERGE_REQUEST_IID}/train"
           git checkout -f "${CI_COMMIT_SHA}"
         elif [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = "merged_result" ]; then
           # A merged-result pipeline tests the branch merged with main as it
-          # is now: CI_COMMIT_SHA, a merge commit GitLab may move its merge
-          # ref past while the pipeline lives. Fetch that commit itself; the
-          # merge ref is the fallback until a fetch by commit is seen to work
-          # with the job token (private#1561).
-          if _git_fetch_bounded origin "${CI_COMMIT_SHA}" --depth 20; then
+          # was when the pipeline was created: CI_COMMIT_SHA, a merge commit
+          # GitLab may move its merge ref past while the pipeline lives.
+          # Fetch that commit itself; the merge ref is the fallback until a
+          # fetch by commit is seen to work with the job token (private#1561).
+          if _fetch_once "${CI_COMMIT_SHA}"; then
             checked_out_as="the merged result, by commit"
           else
-            fetch_with_retry "refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge" || return 1
+            _fetch_retrying "refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge" || return 1
             checked_out_as="the merged result, by merge ref refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge"
           fi
           git checkout -f "${CI_COMMIT_SHA}"
         elif [ -n "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" ]; then
-          fetch_with_retry "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}" || return 1
+          _fetch_retrying "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}" || return 1
           checked_out_as="the branch head, ${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}"
           git checkout -f "origin/${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}"
         else
-          fetch_with_retry "${CI_COMMIT_REF_NAME}" || return 1
+          _fetch_retrying "${CI_COMMIT_REF_NAME}" || return 1
           checked_out_as="the pipeline commit of ${CI_COMMIT_REF_NAME}"
           git checkout -f "${CI_COMMIT_SHA}"
         fi

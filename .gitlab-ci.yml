@@ -159,36 +159,49 @@ lint:shellcheck: # vci02-ok: .mr-or-main is rules-only, no before_script to pres
         git init
         git remote add origin "$REPO_URL"
       fi
-      fetch_and_checkout() {
-        if [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = "merged_result" ]; then
+      # fetch_ref is one text in all five checkout copies
+      # (scripts/tests/shell-checkout-train.test.sh); each job says here how
+      # it fetches. This one makes a single attempt, as it always did.
+      _fetch_once() { git fetch origin "$1" --depth 20; }
+      _fetch_retrying() { _fetch_once "$1"; }
+      fetch_ref() {
+        if [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = "merge_train" ]; then
+          # The train car is main, the cars ahead and this branch: the tree
+          # GitLab merges. The branch head is what the train rebases past,
+          # and testing it let a car go green on a tree that never merged
+          # (private#1214).
+          _fetch_retrying "refs/merge-requests/${CI_MERGE_REQUEST_IID}/train" || return 1
+          checked_out_as="the train car, refs/merge-requests/${CI_MERGE_REQUEST_IID}/train"
+          git checkout -f "${CI_COMMIT_SHA}"
+        elif [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = "merged_result" ]; then
           # A merged-result pipeline tests the branch merged with main as it
-          # is now: CI_COMMIT_SHA, a merge commit GitLab may move its merge
-          # ref past while the pipeline lives. Fetch that commit itself; the
-          # merge ref is the fallback until a fetch by commit is seen to work
-          # with the job token (private#1561).
-          if git fetch origin "${CI_COMMIT_SHA}" --depth 20; then
+          # was when the pipeline was created: CI_COMMIT_SHA, a merge commit
+          # GitLab may move its merge ref past while the pipeline lives.
+          # Fetch that commit itself; the merge ref is the fallback until a
+          # fetch by commit is seen to work with the job token (private#1561).
+          if _fetch_once "${CI_COMMIT_SHA}"; then
             checked_out_as="the merged result, by commit"
           else
-            git fetch origin "refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge" --depth 20 || return 1
+            _fetch_retrying "refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge" || return 1
             checked_out_as="the merged result, by merge ref refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge"
           fi
           git checkout -f "${CI_COMMIT_SHA}"
         elif [ -n "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" ]; then
-          git fetch origin "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}" --depth 20 || return 1
+          _fetch_retrying "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}" || return 1
           checked_out_as="the branch head, ${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}"
           git checkout -f "origin/${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}"
         else
-          git fetch origin "${CI_COMMIT_REF_NAME}" --depth 20 || return 1
+          _fetch_retrying "${CI_COMMIT_REF_NAME}" || return 1
           checked_out_as="the pipeline commit of ${CI_COMMIT_REF_NAME}"
           git checkout -f "${CI_COMMIT_SHA}"
         fi
       }
-      if ! fetch_and_checkout 2>/dev/null; then
+      if ! fetch_ref 2>/dev/null; then
         rm -rf .git
         git init
         git remote set-url origin "$REPO_URL" 2>/dev/null \
           || git remote add origin "$REPO_URL"
-        if ! fetch_and_checkout; then
+        if ! fetch_ref; then
           echo "ERROR: source checkout failed after clean-clone recovery" >&2
           exit 1
         fi
@@ -242,36 +255,49 @@ lint:ci-templates: # vci02-ok: .mr-or-main is rules-only, no before_script to pr
         git init
         git remote add origin "$REPO_URL"
       fi
-      fetch_and_checkout() {
-        if [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = "merged_result" ]; then
+      # fetch_ref is one text in all five checkout copies
+      # (scripts/tests/shell-checkout-train.test.sh); each job says here how
+      # it fetches. This one makes a single attempt, as it always did.
+      _fetch_once() { git fetch origin "$1" --depth 20; }
+      _fetch_retrying() { _fetch_once "$1"; }
+      fetch_ref() {
+        if [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = "merge_train" ]; then
+          # The train car is main, the cars ahead and this branch: the tree
+          # GitLab merges. The branch head is what the train rebases past,
+          # and testing it let a car go green on a tree that never merged
+          # (private#1214).
+          _fetch_retrying "refs/merge-requests/${CI_MERGE_REQUEST_IID}/train" || return 1
+          checked_out_as="the train car, refs/merge-requests/${CI_MERGE_REQUEST_IID}/train"
+          git checkout -f "${CI_COMMIT_SHA}"
+        elif [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = "merged_result" ]; then
           # A merged-result pipeline tests the branch merged with main as it
-          # is now: CI_COMMIT_SHA, a merge commit GitLab may move its merge
-          # ref past while the pipeline lives. Fetch that commit itself; the
-          # merge ref is the fallback until a fetch by commit is seen to work
-          # with the job token (private#1561).
-          if git fetch origin "${CI_COMMIT_SHA}" --depth 20; then
+          # was when the pipeline was created: CI_COMMIT_SHA, a merge commit
+          # GitLab may move its merge ref past while the pipeline lives.
+          # Fetch that commit itself; the merge ref is the fallback until a
+          # fetch by commit is seen to work with the job token (private#1561).
+          if _fetch_once "${CI_COMMIT_SHA}"; then
             checked_out_as="the merged result, by commit"
           else
-            git fetch origin "refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge" --depth 20 || return 1
+            _fetch_retrying "refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge" || return 1
             checked_out_as="the merged result, by merge ref refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge"
           fi
           git checkout -f "${CI_COMMIT_SHA}"
         elif [ -n "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" ]; then
-          git fetch origin "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}" --depth 20 || return 1
+          _fetch_retrying "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}" || return 1
           checked_out_as="the branch head, ${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}"
           git checkout -f "origin/${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}"
         else
-          git fetch origin "${CI_COMMIT_REF_NAME}" --depth 20 || return 1
+          _fetch_retrying "${CI_COMMIT_REF_NAME}" || return 1
           checked_out_as="the pipeline commit of ${CI_COMMIT_REF_NAME}"
           git checkout -f "${CI_COMMIT_SHA}"
         fi
       }
-      if ! fetch_and_checkout 2>/dev/null; then
+      if ! fetch_ref 2>/dev/null; then
         rm -rf .git
         git init
         git remote set-url origin "$REPO_URL" 2>/dev/null \
           || git remote add origin "$REPO_URL"
-        if ! fetch_and_checkout; then
+        if ! fetch_ref; then
           echo "ERROR: source checkout failed after clean-clone recovery" >&2
           exit 1
         fi
