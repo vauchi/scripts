@@ -31,10 +31,20 @@ fail=0
 
 cat > "$WORK/refuse-sha-fetch.sh" <<'SEAM'
 git() {
-    if [ "${REFUSE_SHA_FETCH:-0}" = 1 ] && [ "$1" = fetch ] && [ "$2" = origin ] \
+    if [ "$1" = fetch ] && [ "$2" = origin ] \
         && printf '%s\n' "${3:-}" | grep -Eq '^([0-9a-f]{40}|[0-9a-f]{64})$'; then
-        echo "fatal: fetch by commit refused (fixture)" >&2
-        return 128
+        if [ "${REFUSE_SHA_FETCH:-0}" = 1 ]; then
+            echo "fatal: fetch by commit refused (fixture)" >&2
+            return 128
+        fi
+        if [ -n "${REFUSE_FIRST_SHA_FETCHES:-}" ]; then
+            refused=$(cat "$REFUSE_COUNT_FILE" 2>/dev/null || echo 0)
+            if [ "$refused" -lt "$REFUSE_FIRST_SHA_FETCHES" ]; then
+                echo $((refused + 1)) > "$REFUSE_COUNT_FILE"
+                echo "fatal: fetch by commit refused (fixture, $((refused + 1)))" >&2
+                return 128
+            fi
+        fi
     fi
     command git "$@"
 }
@@ -171,11 +181,21 @@ checkout_after_ref_removed() {
         git cat-file -e "${MERGED_SHA}^{commit}" || exit 99
         if [ "$removed_ref" = recover ]; then
             git config --add remote.origin.fetch 'invalid refspec' || exit 99
+        elif [ "$removed_ref" = move-merge-ref ] || [ "$removed_ref" = cold-move-merge-ref ]; then
+            git -C "$WORK/broken-origin.git" fetch -q "$WORK/moved-origin.git" \
+                +refs/merge-requests/7/merge:refs/merge-requests/7/merge || exit 99
+            git -C "$WORK/broken-origin.git" update-ref "refs/keep-around/$MERGED_SHA" "$MERGED_SHA" || exit 99
+            git -C "$WORK/broken-origin.git" config transfer.hideRefs refs/keep-around || exit 99
+            git -C "$WORK/broken-origin.git" config uploadpack.allowReachableSHA1InWant true || exit 99
+            if [ "$removed_ref" = cold-move-merge-ref ]; then
+                rm -rf .git || exit 99
+            fi
         elif [ -n "$removed_ref" ]; then
             git -C "$WORK/broken-origin.git" show-ref --verify --quiet "$removed_ref" || exit 99
             git -C "$WORK/broken-origin.git" update-ref -d "$removed_ref" || exit 99
         fi
         fixture_job_token="fixture-${WORK##*/}"
+        rm -f "$WORK/refused-sha-fetches"
         # CI variables must expand inside the child shell.
         # shellcheck disable=SC2016
         if result=$(env \
@@ -183,6 +203,7 @@ checkout_after_ref_removed() {
             GIT_CONFIG_KEY_0="url.file://$WORK/broken-origin.git.insteadOf" \
             GIT_CONFIG_VALUE_0="https://gitlab-ci-token:${fixture_job_token}@gitlab.com/fixture/project.git" \
             CI_JOB_TOKEN="$fixture_job_token" \
+            REFUSE_COUNT_FILE="$WORK/refused-sha-fetches" \
             "$@" bash -c '
             set -e
             . "${0%/*}/refuse-sha-fetch.sh"
@@ -354,7 +375,11 @@ done
 # "Checked out in" (#1607).
 checkout_log() {
     copy="$1"; shift
-    out=$(checkout_after_ref_removed "$copy" '' \
+    checkout_log_after "$copy" '' "$@"
+}
+checkout_log_after() {
+    copy="$1"; change="$2"; shift 2
+    out=$(checkout_after_ref_removed "$copy" "$change" \
         CHECKOUT_BLOCK=1 CI_PROJECT_PATH=fixture/project "$@")
     line=$(printf '%s\n' "$out" | grep -E '^Checked out [0-9a-f]+: ' || echo "no Checked out line")
     case "$(printf '%s\n' "$out" | tail -n 1)" in
@@ -419,6 +444,35 @@ for copy in light full reuse shellcheck ci-lint; do
             CI_MERGE_REQUEST_EVENT_TYPE= CI_MERGE_REQUEST_IID= \
             CI_MERGE_REQUEST_SOURCE_BRANCH_NAME= \
             CI_COMMIT_REF_NAME=main CI_COMMIT_SHA="$MAIN_SHA")"
+done
+
+# The log names what supplied the merged result: the fetch by commit, the
+# merge ref, or the job's own cache when the merge ref has moved on.
+for copy in light full reuse shellcheck ci-lint; do
+    assert_eq "$copy: a warm job whose merge ref moved on logs the commit as already present" \
+        "Checked out $MERGED_SHA: the merged result, already present (refs/merge-requests/7/merge has moved on)" \
+        "$(checkout_log_after "$copy" move-merge-ref REFUSE_SHA_FETCH=1 \
+            CI_MERGE_REQUEST_EVENT_TYPE=merged_result CI_MERGE_REQUEST_IID=7 \
+            CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
+            CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$MERGED_SHA")"
+
+    # Only the commit itself supplies a cold job once its merge ref has
+    # moved on: transient refusals of that fetch must not use up the
+    # retries and the clean-clone recovery on the merge ref.
+    assert_eq "$copy: a cold job whose merge ref moved on gets past two refused fetches by commit" \
+        "Checked out $MERGED_SHA: the merged result, by commit" \
+        "$(checkout_log_after "$copy" cold-move-merge-ref REFUSE_FIRST_SHA_FETCHES=2 \
+            CI_MERGE_REQUEST_EVENT_TYPE=merged_result CI_MERGE_REQUEST_IID=7 \
+            CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
+            CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$MERGED_SHA")"
+
+    got=$(checkout_after_ref_removed "$copy" cold-move-merge-ref \
+        CHECKOUT_BLOCK=1 CI_PROJECT_PATH=fixture/project REFUSE_SHA_FETCH=1 \
+        CI_MERGE_REQUEST_EVENT_TYPE=merged_result CI_MERGE_REQUEST_IID=7 \
+        CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
+        CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$MERGED_SHA")
+    assert_eq "$copy: a cold job whose merge ref moved on and whose fetch by commit is refused cannot start validation" \
+        "FAILED" "$got"
 done
 
 # A branch name is data: git accepts pretty-format placeholders in one,
