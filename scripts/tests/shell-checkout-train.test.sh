@@ -78,6 +78,13 @@ extract_checkout_block 1 "$SCRIPT_DIR/../../.gitlab-ci.yml" > "$WORK/shellcheck-
 extract_checkout_block 2 "$SCRIPT_DIR/../../.gitlab-ci.yml" > "$WORK/ci-lint-block.sh"
 assert_eq "both fetch_ref copies were found in the template" "yes" \
     "$(grep -q 'fetch_ref' "$WORK/light.sh" && grep -q 'fetch_ref' "$WORK/full.sh" && echo yes || echo no)"
+# One text in five places: each job defines how it fetches (_fetch_once,
+# _fetch_retrying) and shares what it fetches. A copy that drifts from
+# the others fails here before any case runs it.
+for copy in full reuse shellcheck ci-lint; do
+    assert_eq "$copy: fetch_ref is the same text as .shell-checkout's" same \
+        "$(cmp -s "$WORK/light.sh" "$WORK/$copy.sh" && echo same || echo differs)"
+done
 for id in "$(printf '%040d' 0 | tr 0 a)" "$(printf '%064d' 0 | tr 0 b)"; do
     assert_eq "the refusal seam refuses a fetch by the ${#id}-digit commit id" \
         "fatal: fetch by commit refused (fixture)" \
@@ -136,6 +143,8 @@ checkout_with() {
             . "${0%/*}/refuse-sha-fetch.sh"
             fetch_with_retry() { git fetch origin "$1" --depth 20; }
             _git_fetch_bounded() { git fetch "$@"; }
+            _fetch_once() { git fetch origin "$1" --depth 20; }
+            _fetch_retrying() { _fetch_once "$1"; }
             . "$0"
             fetch_ref >/dev/null 2>&1 && git rev-parse HEAD || echo FAILED
         ' "$WORK/$copy.sh"
@@ -189,6 +198,8 @@ checkout_after_ref_removed() {
             fi
             fetch_with_retry() { git fetch origin "$1" --depth 20; }
             _git_fetch_bounded() { git fetch "$@"; }
+            _fetch_once() { git fetch origin "$1" --depth 20; }
+            _fetch_retrying() { _fetch_once "$1"; }
             . "$0"
             fetch_ref >/dev/null 2>&1 && git rev-parse HEAD || echo FAILED
         ' "$WORK/$copy.sh" 2>&1); then
@@ -203,7 +214,7 @@ checkout_after_ref_removed() {
     )
 }
 
-for copy in light full reuse; do
+for copy in light full reuse shellcheck ci-lint; do
     got=$(checkout_with "$copy" \
         CI_MERGE_REQUEST_EVENT_TYPE=merge_train CI_MERGE_REQUEST_IID=7 \
         CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
@@ -293,7 +304,7 @@ for copy in light full reuse shellcheck ci-lint; do
     assert_eq "$copy: failed push fetch cannot use cached commit objects" "FAILED" "$got"
 done
 
-for copy in light full; do
+for copy in light full reuse shellcheck ci-lint; do
     got=$(checkout_after_ref_removed "$copy" refs/merge-requests/7/train \
         CI_MERGE_REQUEST_EVENT_TYPE=merge_train CI_MERGE_REQUEST_IID=7 \
         CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
@@ -410,7 +421,7 @@ for copy in light full reuse shellcheck ci-lint; do
             CI_COMMIT_REF_NAME=main CI_COMMIT_SHA="$MAIN_SHA")"
 done
 
-for copy in light full reuse; do
+for copy in light full reuse shellcheck ci-lint; do
     assert_eq "$copy: the log names the train car" \
         "Checked out $TRAIN_SHA: the train car, refs/merge-requests/7/train" \
         "$(checkout_log "$copy" \
