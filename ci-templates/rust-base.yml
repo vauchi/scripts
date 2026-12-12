@@ -231,6 +231,10 @@ workflow:
       fi
 
       git show -s --format='Checked out %H' HEAD
+      # Which directory and runner slot this checkout used: two jobs naming
+      # one directory at overlapping times is how a job reads another
+      # branch's tree (private#1607).
+      echo "Checked out in ${CI_PROJECT_DIR:-$PWD} (runner ${CI_RUNNER_ID:-unknown}, slot ${CI_CONCURRENT_ID:-unknown}, project slot ${CI_CONCURRENT_PROJECT_ID:-unknown})"
       # Directory mtimes do not advance on warm reuse; retention needs an
       # explicit last-use stamp that survives git clean (private#375).
       mkdir -p .cache/vauchi-ci
@@ -389,6 +393,10 @@ workflow:
       fi
 
       git show -s --format='Checked out %H' HEAD
+      # Which directory and runner slot this checkout used: two jobs naming
+      # one directory at overlapping times is how a job reads another
+      # branch's tree (private#1607).
+      echo "Checked out in ${CI_PROJECT_DIR:-$PWD} (runner ${CI_RUNNER_ID:-unknown}, slot ${CI_CONCURRENT_ID:-unknown}, project slot ${CI_CONCURRENT_PROJECT_ID:-unknown})"
       # Directory mtimes do not advance on warm reuse; retention needs an
       # explicit last-use stamp that survives git clean (private#375).
       mkdir -p .cache/vauchi-ci
