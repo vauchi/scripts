@@ -64,8 +64,8 @@ assert_eq() {
 # The Nth `fetch_ref() {` ... `}` block of the template, de-indented.
 extract_fetch_ref() {
     awk -v want="$1" '
-        /^      (fetch_ref|fetch_and_checkout)\(\) \{$/ { n += 1; if (n == want) on = 1 }
-        on { line = $0; sub(/^      /, "", line); sub(/fetch_and_checkout/, "fetch_ref", line); print line }
+        /^      fetch_ref\(\) \{$/ { n += 1; if (n == want) on = 1 }
+        on { line = $0; sub(/^      /, "", line); print line }
         on && /^      \}$/ { exit }
     ' "${2:-$TEMPLATE}"
 }
@@ -145,14 +145,12 @@ checkout_with() {
         cd "$WORK/job" || exit 99
         git init -q
         git remote add origin "file://${FIXTURE_ORIGIN:-$WORK/origin.git}"
-        # The full copy fetches through this wrapper; the light copy calls
-        # git directly.
+        # Every copy fetches through _fetch_once and _fetch_retrying, which
+        # each job defines in front of fetch_ref.
         # CI variables must expand inside the child shell.
         # shellcheck disable=SC2016
         env "$@" bash -c '
             . "${0%/*}/refuse-sha-fetch.sh"
-            fetch_with_retry() { git fetch origin "$1" --depth 20; }
-            _git_fetch_bounded() { git fetch "$@"; }
             _fetch_once() { git fetch origin "$1" --depth 20; }
             _fetch_retrying() { _fetch_once "$1"; }
             . "$0"
@@ -217,8 +215,6 @@ checkout_after_ref_removed() {
                 echo "VALIDATION_STARTED $(git rev-parse HEAD)"
                 exit 0
             fi
-            fetch_with_retry() { git fetch origin "$1" --depth 20; }
-            _git_fetch_bounded() { git fetch "$@"; }
             _fetch_once() { git fetch origin "$1" --depth 20; }
             _fetch_retrying() { _fetch_once "$1"; }
             . "$0"
