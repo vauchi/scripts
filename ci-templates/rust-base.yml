@@ -216,11 +216,20 @@ workflow:
           # GitLab may move its merge ref past while the pipeline lives.
           # Fetch that commit itself; the merge ref is the fallback until a
           # fetch by commit is seen to work with the job token (private#1561).
+          # A merge ref that has moved on cannot supply the commit: then the
+          # job's cache has it, or only a retried fetch by commit can.
           if _fetch_once "${CI_COMMIT_SHA}"; then
             checked_out_as="the merged result, by commit"
           else
             _fetch_retrying "refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge" || return 1
-            checked_out_as="the merged result, by merge ref refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge"
+            if [ "$(git rev-parse -q --verify FETCH_HEAD)" = "${CI_COMMIT_SHA}" ]; then
+              checked_out_as="the merged result, by merge ref refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge"
+            elif git cat-file -e "${CI_COMMIT_SHA}^{commit}" 2>/dev/null; then
+              checked_out_as="the merged result, already present (refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge has moved on)"
+            else
+              _fetch_retrying "${CI_COMMIT_SHA}" || return 1
+              checked_out_as="the merged result, by commit"
+            fi
           fi
           git checkout -f "${CI_COMMIT_SHA}"
         elif [ -n "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" ]; then
@@ -398,11 +407,20 @@ workflow:
           # GitLab may move its merge ref past while the pipeline lives.
           # Fetch that commit itself; the merge ref is the fallback until a
           # fetch by commit is seen to work with the job token (private#1561).
+          # A merge ref that has moved on cannot supply the commit: then the
+          # job's cache has it, or only a retried fetch by commit can.
           if _fetch_once "${CI_COMMIT_SHA}"; then
             checked_out_as="the merged result, by commit"
           else
             _fetch_retrying "refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge" || return 1
-            checked_out_as="the merged result, by merge ref refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge"
+            if [ "$(git rev-parse -q --verify FETCH_HEAD)" = "${CI_COMMIT_SHA}" ]; then
+              checked_out_as="the merged result, by merge ref refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge"
+            elif git cat-file -e "${CI_COMMIT_SHA}^{commit}" 2>/dev/null; then
+              checked_out_as="the merged result, already present (refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge has moved on)"
+            else
+              _fetch_retrying "${CI_COMMIT_SHA}" || return 1
+              checked_out_as="the merged result, by commit"
+            fi
           fi
           git checkout -f "${CI_COMMIT_SHA}"
         elif [ -n "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" ]; then
