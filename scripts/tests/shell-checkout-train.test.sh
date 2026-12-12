@@ -32,7 +32,7 @@ fail=0
 cat > "$WORK/refuse-sha-fetch.sh" <<'SEAM'
 git() {
     if [ "${REFUSE_SHA_FETCH:-0}" = 1 ] && [ "$1" = fetch ] && [ "$2" = origin ] \
-        && printf '%s\n' "${3:-}" | grep -Eq '^[0-9a-f]{40}$'; then
+        && printf '%s\n' "${3:-}" | grep -Eq '^([0-9a-f]{40}|[0-9a-f]{64})$'; then
         echo "fatal: fetch by commit refused (fixture)" >&2
         return 128
     fi
@@ -78,6 +78,12 @@ extract_checkout_block 1 "$SCRIPT_DIR/../../.gitlab-ci.yml" > "$WORK/shellcheck-
 extract_checkout_block 2 "$SCRIPT_DIR/../../.gitlab-ci.yml" > "$WORK/ci-lint-block.sh"
 assert_eq "both fetch_ref copies were found in the template" "yes" \
     "$(grep -q 'fetch_ref' "$WORK/light.sh" && grep -q 'fetch_ref' "$WORK/full.sh" && echo yes || echo no)"
+for id in "$(printf '%040d' 0 | tr 0 a)" "$(printf '%064d' 0 | tr 0 b)"; do
+    assert_eq "the refusal seam refuses a fetch by the ${#id}-digit commit id" \
+        "fatal: fetch by commit refused (fixture)" \
+        "$(cd "$WORK" && REFUSE_SHA_FETCH=1 bash -c '. "$1"; git fetch origin "$2"' _ \
+            "$WORK/refuse-sha-fetch.sh" "$id" 2>&1)"
+done
 
 # ── Fixture: main moved past a feature branch; the train car is the
 #    branch rebased onto the new main. ───────────────────────────────
@@ -297,8 +303,14 @@ done
 
 # GitLab regenerates refs/merge-requests/<iid>/merge when main moves, while
 # the pipeline created on the old merge commit is still running or is
-# retried. gitlab.com still serves the old commit by its full sha (a
-# hidden keep-around ref holds it); the merge ref no longer leads to it.
+# retried; the merge ref no longer leads to that commit. This origin
+# serves the old commit by its full id from a ref it does not advertise.
+# Over SSH gitlab.com did that for a superseded merge commit (private#1561);
+# whether a job token's HTTPS fetch does is not observed, which is why the
+# merge ref stays the fallback. Under protocol v2, git's default and the
+# one file:// uses here, upload-pack serves any object it holds by id;
+# allowReachableSHA1InWant gives v0 the same for a commit only a hidden
+# ref holds (seen with git 2.56.0 and 2.50.1).
 git clone -q --mirror "$WORK/origin.git" "$WORK/moved-origin.git"
 git -C "$WORK/moved-origin.git" config uploadpack.allowReachableSHA1InWant true
 git -C "$WORK/moved-origin.git" config transfer.hideRefs refs/keep-around
@@ -325,13 +337,19 @@ for copy in light full reuse shellcheck ci-lint; do
         "$MERGED_SHA" "$got"
 done
 
-# The log line after the checkout, from a run of the whole checkout block;
-# rust-base's blocks also log their directory, "Checked out in" (#1607).
+# The log line after the checkout, from a run of the whole checkout block
+# that went on to validation: a block that logs and then stops is a
+# failure, not a log line. rust-base's blocks also log their directory,
+# "Checked out in" (#1607).
 checkout_log() {
     copy="$1"; shift
-    checkout_after_ref_removed "$copy" '' \
-        CHECKOUT_BLOCK=1 CI_PROJECT_PATH=fixture/project "$@" \
-        | grep -E '^Checked out [0-9a-f]+: ' || echo "no Checked out line"
+    out=$(checkout_after_ref_removed "$copy" '' \
+        CHECKOUT_BLOCK=1 CI_PROJECT_PATH=fixture/project "$@")
+    line=$(printf '%s\n' "$out" | grep -E '^Checked out [0-9a-f]+: ' || echo "no Checked out line")
+    case "$(printf '%s\n' "$out" | tail -n 1)" in
+        "VALIDATION_STARTED "*) printf '%s\n' "$line" ;;
+        *) printf 'validation never started after: %s\n' "$line" ;;
+    esac
 }
 
 for copy in light full reuse shellcheck ci-lint; do
