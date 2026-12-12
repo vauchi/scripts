@@ -29,6 +29,17 @@ trap 'rm -rf "$WORK"' EXIT
 pass=0
 fail=0
 
+cat > "$WORK/refuse-sha-fetch.sh" <<'SEAM'
+git() {
+    if [ "${REFUSE_SHA_FETCH:-0}" = 1 ] && [ "$1" = fetch ] && [ "$2" = origin ] \
+        && printf '%s\n' "${3:-}" | grep -Eq '^[0-9a-f]{40}$'; then
+        echo "fatal: fetch by commit refused (fixture)" >&2
+        return 128
+    fi
+    command git "$@"
+}
+SEAM
+
 assert_eq() {
     name="$1"; want="$2"; got="$3"
     if [ "$want" = "$got" ]; then
@@ -116,7 +127,9 @@ checkout_with() {
         # CI variables must expand inside the child shell.
         # shellcheck disable=SC2016
         env "$@" bash -c '
+            . "${0%/*}/refuse-sha-fetch.sh"
             fetch_with_retry() { git fetch origin "$1" --depth 20; }
+            _git_fetch_bounded() { git fetch "$@"; }
             . "$0"
             fetch_ref >/dev/null 2>&1 && git rev-parse HEAD || echo FAILED
         ' "$WORK/$copy.sh"
@@ -157,6 +170,7 @@ checkout_after_ref_removed() {
             CI_JOB_TOKEN="$fixture_job_token" \
             "$@" bash -c '
             set -e
+            . "${0%/*}/refuse-sha-fetch.sh"
             if [ "${CHECKOUT_BLOCK:-0}" = 1 ]; then
                 timeout() { shift; "$@"; }
                 sleep() { :; }
@@ -168,6 +182,7 @@ checkout_after_ref_removed() {
                 exit 0
             fi
             fetch_with_retry() { git fetch origin "$1" --depth 20; }
+            _git_fetch_bounded() { git fetch "$@"; }
             . "$0"
             fetch_ref >/dev/null 2>&1 && git rev-parse HEAD || echo FAILED
         ' "$WORK/$copy.sh" 2>&1); then
@@ -329,15 +344,37 @@ for copy in light full reuse shellcheck ci-lint; do
     assert_eq "$copy: the merged result has main's file the branch head lacks" yes \
         "$(test -f "$WORK/job/main-fix" && echo yes || echo no)"
 
-    got=$(checkout_after_ref_removed "$copy" refs/merge-requests/7/merge \
+    got=$(checkout_with "$copy" REFUSE_SHA_FETCH=1 \
         CI_MERGE_REQUEST_EVENT_TYPE=merged_result CI_MERGE_REQUEST_IID=7 \
         CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
         CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$MERGED_SHA")
-    assert_eq "$copy: failed merge-ref fetch cannot use cached commit objects" "FAILED" "$got"
+    assert_eq "$copy: a refused fetch by commit falls back to the merge ref" \
+        "$MERGED_SHA" "$got"
 
-    assert_eq "$copy: the log names the merged result" \
-        "Checked out $MERGED_SHA: the merged result, refs/merge-requests/7/merge" \
+    got=$(checkout_after_ref_removed "$copy" refs/merge-requests/7/merge \
+        REFUSE_SHA_FETCH=1 \
+        CI_MERGE_REQUEST_EVENT_TYPE=merged_result CI_MERGE_REQUEST_IID=7 \
+        CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
+        CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$MERGED_SHA")
+    assert_eq "$copy: both fetches refused cannot use cached commit objects" "FAILED" "$got"
+
+    got=$(FIXTURE_ORIGIN="$WORK/moved-origin.git" checkout_with "$copy" \
+        REFUSE_SHA_FETCH=1 \
+        CI_MERGE_REQUEST_EVENT_TYPE=merged_result CI_MERGE_REQUEST_IID=7 \
+        CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
+        CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$MERGED_SHA")
+    assert_eq "$copy: a refused fetch by commit and a moved merge ref fail, never another tree" \
+        "FAILED" "$got"
+
+    assert_eq "$copy: the log names the merged result fetched by commit" \
+        "Checked out $MERGED_SHA: the merged result, by commit" \
         "$(checkout_log "$copy" \
+            CI_MERGE_REQUEST_EVENT_TYPE=merged_result CI_MERGE_REQUEST_IID=7 \
+            CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
+            CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$MERGED_SHA")"
+    assert_eq "$copy: the log names the merged result fetched by merge ref" \
+        "Checked out $MERGED_SHA: the merged result, by merge ref refs/merge-requests/7/merge" \
+        "$(checkout_log "$copy" REFUSE_SHA_FETCH=1 \
             CI_MERGE_REQUEST_EVENT_TYPE=merged_result CI_MERGE_REQUEST_IID=7 \
             CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
             CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$MERGED_SHA")"
