@@ -251,7 +251,7 @@ workflow:
         fi
       fi
 
-      git show -s --format="Checked out %H: ${checked_out_as}" HEAD
+      printf 'Checked out %s: %s\n' "$(git rev-parse HEAD)" "$checked_out_as"
       # Which directory and runner slot this checkout used: two jobs naming
       # one directory at overlapping times is how a job reads another
       # branch's tree (private#1607).
@@ -434,7 +434,7 @@ workflow:
         fi
       fi
 
-      git show -s --format="Checked out %H: ${checked_out_as}" HEAD
+      printf 'Checked out %s: %s\n' "$(git rev-parse HEAD)" "$checked_out_as"
       # Which directory and runner slot this checkout used: two jobs naming
       # one directory at overlapping times is how a job reads another
       # branch's tree (private#1607).

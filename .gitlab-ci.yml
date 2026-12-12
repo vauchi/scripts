@@ -206,7 +206,7 @@ lint:shellcheck: # vci02-ok: .mr-or-main is rules-only, no before_script to pres
           exit 1
         fi
       fi
-      git show -s --format="Checked out %H: ${checked_out_as}" HEAD
+      printf 'Checked out %s: %s\n' "$(git rev-parse HEAD)" "$checked_out_as"
       git clean -ffd
   script:
     - |
@@ -302,7 +302,7 @@ lint:ci-templates: # vci02-ok: .mr-or-main is rules-only, no before_script to pr
           exit 1
         fi
       fi
-      git show -s --format="Checked out %H: ${checked_out_as}" HEAD
+      printf 'Checked out %s: %s\n' "$(git rev-parse HEAD)" "$checked_out_as"
       git clean -ffd
   script:
     - |

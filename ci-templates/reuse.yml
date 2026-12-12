@@ -131,7 +131,7 @@ lint:reuse:
           exit 1
         fi
       fi
-      git show -s --format="Checked out %H: ${checked_out_as}" HEAD
+      printf 'Checked out %s: %s\n' "$(git rev-parse HEAD)" "$checked_out_as"
       git clean -ffd -e node_modules/ -e .cache/
     # Self-hosted runners cache the reuse binary. Stale cached versions have
     # mis-parsed .gitignore (scanning node_modules) and missed HTML-comment
