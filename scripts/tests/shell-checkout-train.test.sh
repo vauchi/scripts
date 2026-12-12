@@ -110,7 +110,7 @@ checkout_with() {
     (
         cd "$WORK/job" || exit 99
         git init -q
-        git remote add origin "file://$WORK/origin.git"
+        git remote add origin "file://${FIXTURE_ORIGIN:-$WORK/origin.git}"
         # The full copy fetches through this wrapper; the light copy calls
         # git directly.
         # CI variables must expand inside the child shell.
@@ -278,6 +278,36 @@ for copy in light full; do
         CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
         CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$TRAIN_SHA")
     assert_eq "$copy: failed train fetch cannot use cached commit objects" "FAILED" "$got"
+done
+
+# GitLab regenerates refs/merge-requests/<iid>/merge when main moves, while
+# the pipeline created on the old merge commit is still running or is
+# retried. gitlab.com still serves the old commit by its full sha (a
+# hidden keep-around ref holds it); the merge ref no longer leads to it.
+git clone -q --mirror "$WORK/origin.git" "$WORK/moved-origin.git"
+git -C "$WORK/moved-origin.git" config uploadpack.allowReachableSHA1InWant true
+git -C "$WORK/moved-origin.git" config transfer.hideRefs refs/keep-around
+git -C "$WORK/moved-origin.git" update-ref "refs/keep-around/$MERGED_SHA" "$MERGED_SHA"
+( cd "$WORK/seed" || exit 1
+  git checkout -q main
+  echo again > main-again; git add main-again
+  git commit -q -m "main moved again"
+  git checkout -q -b merged-again main
+  git merge -q --no-ff -m "Merge branch 'feature' into 'main'" feature
+  git push -q -f "file://$WORK/moved-origin.git" \
+      main merged-again:refs/merge-requests/7/merge
+)
+MOVED_MERGE_SHA=$(git -C "$WORK/moved-origin.git" rev-parse refs/merge-requests/7/merge)
+assert_eq "the moved merge ref no longer leads to the pipeline's merge commit" no \
+    "$(git -C "$WORK/moved-origin.git" merge-base --is-ancestor "$MERGED_SHA" "$MOVED_MERGE_SHA" && echo yes || echo no)"
+
+for copy in light full reuse shellcheck ci-lint; do
+    got=$(FIXTURE_ORIGIN="$WORK/moved-origin.git" checkout_with "$copy" \
+        CI_MERGE_REQUEST_EVENT_TYPE=merged_result CI_MERGE_REQUEST_IID=7 \
+        CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
+        CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$MERGED_SHA")
+    assert_eq "$copy: a merged-result job after the merge ref moved checks out the pipeline's sha" \
+        "$MERGED_SHA" "$got"
 done
 
 # The log line after the checkout, from a run of the whole checkout block;
