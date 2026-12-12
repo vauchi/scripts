@@ -6,14 +6,18 @@
 # Sentinel suite for `fetch_ref` in ci-templates/rust-base.yml, the
 # checkout every shell-executor job runs under GIT_STRATEGY: none. Both
 # copies (.shell-checkout and .self-hosted), and lint:reuse's own copy in
-# ci-templates/reuse.yml, are extracted from the templates and run against a local origin that carries a main branch, a feature
-# branch behind it, and the merge train's ref for that branch.
+# ci-templates/reuse.yml, and the two in this repository's .gitlab-ci.yml,
+# are extracted and run against a local origin that carries a main branch,
+# a feature branch behind it, and the merge request's train and merge refs.
 #
 # On a merge-train pipeline the job must test the car GitLab merges,
 # refs/merge-requests/<iid>/train at CI_COMMIT_SHA, not the branch head the
-# train is about to rebase past (vauchi/private#1214). On every other
-# merge-request pipeline the branch head stays the checkout, and a push
-# pipeline checks out CI_COMMIT_SHA from CI_COMMIT_REF_NAME.
+# train is about to rebase past (vauchi/private#1214). On a merged-result
+# pipeline it must test refs/merge-requests/<iid>/merge at CI_COMMIT_SHA,
+# the branch merged with main, not the branch head (vauchi/private#1561).
+# A detached merge-request pipeline checks out the branch head, and a push
+# pipeline checks out CI_COMMIT_SHA from CI_COMMIT_REF_NAME. The log line
+# after the checkout names which of these it did.
 
 set -euo pipefail
 
@@ -78,17 +82,25 @@ git init -q "$WORK/seed"
   git checkout -q -b feature
   echo b > b; git add b; git commit -q -m "feature work"
   git checkout -q main
-  echo a2 > a; git add a; git commit -q -m "main moved on"
+  echo a2 > a; echo fix > main-fix; git add a main-fix
+  git commit -q -m "main moved on"
   git checkout -q -b train main
   git cherry-pick feature >/dev/null
+  git checkout -q -b merged main
+  git merge -q --no-ff -m "Merge branch 'feature' into 'main'" feature
   git push -q origin main feature
   git push -q origin train:refs/merge-requests/7/train
+  git push -q origin merged:refs/merge-requests/7/merge
 )
 MAIN_SHA=$(git -C "$WORK/seed" rev-parse main)
 BRANCH_SHA=$(git -C "$WORK/seed" rev-parse feature)
 TRAIN_SHA=$(git -C "$WORK/seed" rev-parse train)
+MERGED_SHA=$(git -C "$WORK/seed" rev-parse merged)
 assert_eq "the fixture's train car differs from the branch head" "no" \
     "$([ "$TRAIN_SHA" = "$BRANCH_SHA" ] && echo yes || echo no)"
+assert_eq "the fixture's branch head lacks the file its merged result has" \
+    "no yes" \
+    "$(git -C "$WORK/seed" cat-file -e "$BRANCH_SHA:main-fix" 2>/dev/null && echo yes || echo no) $(git -C "$WORK/seed" cat-file -e "$MERGED_SHA:main-fix" && echo yes || echo no)"
 
 # $1 = copy (light|full), then the job's CI variables as NAME=VALUE pairs.
 # Prints the sha the checkout left at HEAD, or FAILED.
@@ -123,10 +135,12 @@ checkout_after_ref_removed() {
         cd "$WORK/cached-job" || exit 99
         git init -q || exit 99
         git remote add origin "file://$WORK/broken-origin.git" || exit 99
-        git fetch -q origin main feature refs/merge-requests/7/train --depth 20 || exit 99
+        git fetch -q origin main feature refs/merge-requests/7/train \
+            refs/merge-requests/7/merge --depth 20 || exit 99
         git checkout -q origin/feature || exit 99
         git rev-parse origin/main >/dev/null || exit 99
         git cat-file -e "${TRAIN_SHA}^{commit}" || exit 99
+        git cat-file -e "${MERGED_SHA}^{commit}" || exit 99
         if [ "$removed_ref" = recover ]; then
             git config --add remote.origin.fetch 'invalid refspec' || exit 99
         elif [ -n "$removed_ref" ]; then
@@ -175,13 +189,6 @@ for copy in light full reuse; do
         CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$TRAIN_SHA")
     assert_eq "$copy: a merge-train pipeline checks out the train car at CI_COMMIT_SHA" \
         "$TRAIN_SHA" "$got"
-
-    got=$(checkout_with "$copy" \
-        CI_MERGE_REQUEST_EVENT_TYPE=merged_result CI_MERGE_REQUEST_IID=7 \
-        CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
-        CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$TRAIN_SHA")
-    assert_eq "$copy: a merged-result pipeline still checks out the branch head" \
-        "$BRANCH_SHA" "$got"
 
     got=$(checkout_with "$copy" \
         CI_MERGE_REQUEST_EVENT_TYPE=detached CI_MERGE_REQUEST_IID=7 \
@@ -271,6 +278,60 @@ for copy in light full; do
         CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
         CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$TRAIN_SHA")
     assert_eq "$copy: failed train fetch cannot use cached commit objects" "FAILED" "$got"
+done
+
+# The log line after the checkout, from a run of the whole checkout block;
+# rust-base's blocks also log their directory, "Checked out in" (#1607).
+checkout_log() {
+    copy="$1"; shift
+    checkout_after_ref_removed "$copy" '' \
+        CHECKOUT_BLOCK=1 CI_PROJECT_PATH=fixture/project "$@" \
+        | grep -E '^Checked out [0-9a-f]+: ' || echo "no Checked out line"
+}
+
+for copy in light full reuse shellcheck ci-lint; do
+    got=$(checkout_with "$copy" \
+        CI_MERGE_REQUEST_EVENT_TYPE=merged_result CI_MERGE_REQUEST_IID=7 \
+        CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
+        CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$MERGED_SHA")
+    assert_eq "$copy: a merged-result pipeline checks out the merged result at CI_COMMIT_SHA" \
+        "$MERGED_SHA" "$got"
+    assert_eq "$copy: the merged result has main's file the branch head lacks" yes \
+        "$(test -f "$WORK/job/main-fix" && echo yes || echo no)"
+
+    got=$(checkout_after_ref_removed "$copy" refs/merge-requests/7/merge \
+        CI_MERGE_REQUEST_EVENT_TYPE=merged_result CI_MERGE_REQUEST_IID=7 \
+        CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
+        CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$MERGED_SHA")
+    assert_eq "$copy: failed merge-ref fetch cannot use cached commit objects" "FAILED" "$got"
+
+    assert_eq "$copy: the log names the merged result" \
+        "Checked out $MERGED_SHA: the merged result, refs/merge-requests/7/merge" \
+        "$(checkout_log "$copy" \
+            CI_MERGE_REQUEST_EVENT_TYPE=merged_result CI_MERGE_REQUEST_IID=7 \
+            CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
+            CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$MERGED_SHA")"
+    assert_eq "$copy: the log names the branch head" \
+        "Checked out $BRANCH_SHA: the branch head, feature" \
+        "$(checkout_log "$copy" \
+            CI_MERGE_REQUEST_EVENT_TYPE=detached CI_MERGE_REQUEST_IID=7 \
+            CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
+            CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$BRANCH_SHA")"
+    assert_eq "$copy: the log names the pipeline commit" \
+        "Checked out $MAIN_SHA: the pipeline commit of main" \
+        "$(checkout_log "$copy" \
+            CI_MERGE_REQUEST_EVENT_TYPE= CI_MERGE_REQUEST_IID= \
+            CI_MERGE_REQUEST_SOURCE_BRANCH_NAME= \
+            CI_COMMIT_REF_NAME=main CI_COMMIT_SHA="$MAIN_SHA")"
+done
+
+for copy in light full reuse; do
+    assert_eq "$copy: the log names the train car" \
+        "Checked out $TRAIN_SHA: the train car, refs/merge-requests/7/train" \
+        "$(checkout_log "$copy" \
+            CI_MERGE_REQUEST_EVENT_TYPE=merge_train CI_MERGE_REQUEST_IID=7 \
+            CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=feature \
+            CI_COMMIT_REF_NAME=feature CI_COMMIT_SHA="$TRAIN_SHA")"
 done
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
