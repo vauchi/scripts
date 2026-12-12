@@ -160,11 +160,20 @@ lint:shellcheck: # vci02-ok: .mr-or-main is rules-only, no before_script to pres
         git remote add origin "$REPO_URL"
       fi
       fetch_and_checkout() {
-        if [ -n "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" ]; then
+        if [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = "merged_result" ]; then
+          # A merged-result pipeline tests the branch merged with main as it
+          # is now; CI_COMMIT_SHA is that merge commit, on this ref. The branch
+          # head would miss a fix main already has (private#1561).
+          git fetch origin "refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge" --depth 20 || return 1
+          checked_out_as="the merged result, refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge"
+          git checkout -f "${CI_COMMIT_SHA}"
+        elif [ -n "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" ]; then
           git fetch origin "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}" --depth 20 || return 1
+          checked_out_as="the branch head, ${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}"
           git checkout -f "origin/${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}"
         else
           git fetch origin "${CI_COMMIT_REF_NAME}" --depth 20 || return 1
+          checked_out_as="the pipeline commit of ${CI_COMMIT_REF_NAME}"
           git checkout -f "${CI_COMMIT_SHA}"
         fi
       }
@@ -178,7 +187,7 @@ lint:shellcheck: # vci02-ok: .mr-or-main is rules-only, no before_script to pres
           exit 1
         fi
       fi
-      git show -s --format='Checked out %H' HEAD
+      git show -s --format="Checked out %H: ${checked_out_as}" HEAD
       git clean -ffd
   script:
     - |
@@ -228,11 +237,20 @@ lint:ci-templates: # vci02-ok: .mr-or-main is rules-only, no before_script to pr
         git remote add origin "$REPO_URL"
       fi
       fetch_and_checkout() {
-        if [ -n "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" ]; then
+        if [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = "merged_result" ]; then
+          # A merged-result pipeline tests the branch merged with main as it
+          # is now; CI_COMMIT_SHA is that merge commit, on this ref. The branch
+          # head would miss a fix main already has (private#1561).
+          git fetch origin "refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge" --depth 20 || return 1
+          checked_out_as="the merged result, refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge"
+          git checkout -f "${CI_COMMIT_SHA}"
+        elif [ -n "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" ]; then
           git fetch origin "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}" --depth 20 || return 1
+          checked_out_as="the branch head, ${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}"
           git checkout -f "origin/${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}"
         else
           git fetch origin "${CI_COMMIT_REF_NAME}" --depth 20 || return 1
+          checked_out_as="the pipeline commit of ${CI_COMMIT_REF_NAME}"
           git checkout -f "${CI_COMMIT_SHA}"
         fi
       }
@@ -246,7 +264,7 @@ lint:ci-templates: # vci02-ok: .mr-or-main is rules-only, no before_script to pr
           exit 1
         fi
       fi
-      git show -s --format='Checked out %H' HEAD
+      git show -s --format="Checked out %H: ${checked_out_as}" HEAD
       git clean -ffd
   script:
     - |

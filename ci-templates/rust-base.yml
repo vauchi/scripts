@@ -203,12 +203,22 @@ workflow:
           # and testing it let a car go green on a tree that never merged
           # (private#1214).
           git fetch origin "refs/merge-requests/${CI_MERGE_REQUEST_IID}/train" --depth 20 || return 1
+          checked_out_as="the train car, refs/merge-requests/${CI_MERGE_REQUEST_IID}/train"
+          git checkout -f "${CI_COMMIT_SHA}"
+        elif [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = "merged_result" ]; then
+          # A merged-result pipeline tests the branch merged with main as it
+          # is now; CI_COMMIT_SHA is that merge commit, on this ref. The branch
+          # head would miss a fix main already has (private#1561).
+          git fetch origin "refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge" --depth 20 || return 1
+          checked_out_as="the merged result, refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge"
           git checkout -f "${CI_COMMIT_SHA}"
         elif [ -n "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" ]; then
           git fetch origin "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}" --depth 20 || return 1
+          checked_out_as="the branch head, ${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}"
           git checkout -f "origin/${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}"
         else
           git fetch origin "${CI_COMMIT_REF_NAME}" --depth 20 || return 1
+          checked_out_as="the pipeline commit of ${CI_COMMIT_REF_NAME}"
           git checkout -f "${CI_COMMIT_SHA}"
         fi
       }
@@ -230,7 +240,7 @@ workflow:
         fi
       fi
 
-      git show -s --format='Checked out %H' HEAD
+      git show -s --format="Checked out %H: ${checked_out_as}" HEAD
       # Which directory and runner slot this checkout used: two jobs naming
       # one directory at overlapping times is how a job reads another
       # branch's tree (private#1607).
@@ -364,12 +374,22 @@ workflow:
           # and testing it let a car go green on a tree that never merged
           # (private#1214).
           fetch_with_retry "refs/merge-requests/${CI_MERGE_REQUEST_IID}/train" || return 1
+          checked_out_as="the train car, refs/merge-requests/${CI_MERGE_REQUEST_IID}/train"
+          git checkout -f "${CI_COMMIT_SHA}"
+        elif [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = "merged_result" ]; then
+          # A merged-result pipeline tests the branch merged with main as it
+          # is now; CI_COMMIT_SHA is that merge commit, on this ref. The branch
+          # head would miss a fix main already has (private#1561).
+          fetch_with_retry "refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge" || return 1
+          checked_out_as="the merged result, refs/merge-requests/${CI_MERGE_REQUEST_IID}/merge"
           git checkout -f "${CI_COMMIT_SHA}"
         elif [ -n "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" ]; then
           fetch_with_retry "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}" || return 1
+          checked_out_as="the branch head, ${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}"
           git checkout -f "origin/${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}"
         else
           fetch_with_retry "${CI_COMMIT_REF_NAME}" || return 1
+          checked_out_as="the pipeline commit of ${CI_COMMIT_REF_NAME}"
           git checkout -f "${CI_COMMIT_SHA}"
         fi
       }
@@ -392,7 +412,7 @@ workflow:
         fi
       fi
 
-      git show -s --format='Checked out %H' HEAD
+      git show -s --format="Checked out %H: ${checked_out_as}" HEAD
       # Which directory and runner slot this checkout used: two jobs naming
       # one directory at overlapping times is how a job reads another
       # branch's tree (private#1607).
