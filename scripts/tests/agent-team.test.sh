@@ -25,7 +25,7 @@ export VAUCHI_AGENT=claude
 # No model table and no TypeSafe key unless a case names them: providers
 # keep their CLI defaults and paths alone decide the level.
 export AGENT_TEAM_MODELS="$WORK/no-table.tsv"
-unset AGENT_TEAM_ROUTE TYPESAFE_API_KEY_FILE TYPESAFE_API_KEY
+unset AGENT_TEAM_ROUTE TYPESAFE_API_KEY_FILE TYPESAFE_API_KEY AGENT_TEAM_TIMEOUT
 printf 'model = "stub-codex-model"\n' > "$HOME/.codex/config.toml"
 
 pass=0
@@ -71,6 +71,7 @@ mkdir -p "$WORK/bin"
 cat > "$WORK/bin/codex" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" > "$WORK/codex.args"
+[ -n "\${TYPESAFE_API_KEY+x}" ] && printf 'seen\n' > "$WORK/codex.saw_key"
 pwd > "$WORK/codex.cwd"
 outfile=""; prev=""
 for a in "\$@"; do
@@ -85,6 +86,7 @@ EOF
 cat > "$WORK/bin/kimi" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" > "$WORK/kimi.args"
+[ -n "\${TYPESAFE_API_KEY+x}" ] && printf 'seen\n' > "$WORK/kimi.saw_key"
 pwd > "$WORK/kimi.cwd"
 ls -ld . | awk '{print \$1}' > "$WORK/kimi.cwd_mode"
 [ -f "uncommitted-secret.txt" ] && printf 'leaked\n' > "$WORK/kimi.saw_uncommitted"
@@ -100,8 +102,10 @@ EOF
 cat > "$WORK/bin/claude" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" > "$WORK/claude.args"
+[ -n "\${TYPESAFE_API_KEY+x}" ] && printf 'seen\n' > "$WORK/claude.saw_key"
 cat > "$WORK/claude.prompt"
 [ -f "$WORK/claude.exit" ] && { echo "claude stopped" >&2; exit "\$(cat "$WORK/claude.exit")"; }
+[ -f "$WORK/claude.sleep" ] && exec sleep 30
 cat "$WORK/claude.answer"
 EOF
 chmod +x "$WORK/bin/codex" "$WORK/bin/kimi" "$WORK/bin/claude"
@@ -116,7 +120,7 @@ LEDGER="$WORK/ledger"
 ledger() { cat "$LEDGER"/r[0-9]*.txt 2>/dev/null; }
 reset() {
     rm -rf "$LEDGER"; mkdir -p "$LEDGER"
-    rm -f "$WORK"/*.args "$WORK"/*.prompt "$WORK/codex.fail" "$WORK/codex.exit" "$WORK/claude.exit" "$WORK/kimi.touch" "$WORK/kimi.link" "$WORK/kimi.sleep" "$WORK/kimi.pid"
+    rm -f "$WORK"/*.args "$WORK"/*.prompt "$WORK/codex.fail" "$WORK/codex.exit" "$WORK/claude.exit" "$WORK/claude.sleep" "$WORK"/*.saw_key "$WORK/kimi.touch" "$WORK/kimi.link" "$WORK/kimi.sleep" "$WORK/kimi.pid"
     answers
 }
 run() {
@@ -251,20 +255,33 @@ assert_eq "the failure is shown" "1" "$(has "$out" 'codex exploded')"
 assert_eq "a failed run is not in the ledger" "0" "$(runs review codex)"
 assert_eq "a failed run names its exit status" "1" "$(has "$out" 'FAILED to run (exit 1)')"
 
-# `timeout` exits 124 when it stops a critic; the report says so instead of
-# calling it a failure, for codex and for claude alike.
+# Exit 124 alone is not a timeout: a critic that exits 124 at once failed,
+# for codex and for claude alike, and the status is shown.
 reset
 printf '124' > "$WORK/codex.exit"
 run review "$WORK/both"
-assert_eq "codex timed out: exit 1" "1" "$rc"
-assert_eq "codex timed out: reported as timed out" "1" "$(has "$out" "TIMED OUT after 900s")"
-assert_eq "codex timed out: not reported as failed" "0" "$(has "$out" 'FAILED to run')"
+assert_eq "codex exits 124 at once: exit 1" "1" "$rc"
+assert_eq "codex exits 124 at once: reported as failed with its status" "1" "$(has "$out" 'FAILED to run (exit 124)')"
+assert_eq "codex exits 124 at once: not reported as timed out" "0" "$(has "$out" 'TIMED OUT')"
 reset
 printf '124' > "$WORK/claude.exit"
 out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" VAUCHI_AGENT=codex "$SCRIPT" review "$WORK/both" claude 2>&1)"; rc=$?
-assert_eq "claude timed out: exit 1" "1" "$rc"
-assert_eq "claude timed out: reported as timed out" "1" "$(has "$out" "TIMED OUT after 900s")"
-assert_eq "claude timed out: its error output is shown" "1" "$(has "$out" 'claude stopped')"
+assert_eq "claude exits 124 at once: exit 1" "1" "$rc"
+assert_eq "claude exits 124 at once: reported as failed with its status" "1" "$(has "$out" 'FAILED to run (exit 124)')"
+assert_eq "claude exits 124 at once: not reported as timed out" "0" "$(has "$out" 'TIMED OUT')"
+assert_eq "claude exits 124 at once: its error output is shown" "1" "$(has "$out" 'claude stopped')"
+# A critic the guard stops after the configured time is reported as timed
+# out, with the limit as the caller wrote it.
+if command -v timeout >/dev/null 2>&1; then
+    reset
+    : > "$WORK/claude.sleep"
+    out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" VAUCHI_AGENT=codex AGENT_TEAM_TIMEOUT=2s "$SCRIPT" review "$WORK/both" claude 2>&1)"; rc=$?
+    assert_eq "claude stopped by the guard: exit 1" "1" "$rc"
+    assert_eq "claude stopped by the guard: reported as timed out" "1" "$(has "$out" 'TIMED OUT after 2s ')"
+    assert_eq "claude stopped by the guard: not reported as failed" "0" "$(has "$out" 'FAILED to run')"
+else
+    printf '  SKIP guard timeout cases: no timeout command on PATH\n'
+fi
 reset
 printf '1' > "$WORK/claude.exit"
 out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" VAUCHI_AGENT=codex "$SCRIPT" review "$WORK/both" claude 2>&1)"; rc=$?
@@ -536,6 +553,7 @@ assert_eq "shipped questions are the seven the level rule reads" \
 cat > "$WORK/bin/curl" <<STUB
 #!/bin/sh
 printf '%s\n' "\$*" > "$WORK/curl.args"
+[ -n "\${TYPESAFE_API_KEY+x}" ] && printf 'seen\n' > "$WORK/curl.saw_key"
 out=""; prev=""
 for a in "\$@"; do
     [ "\$prev" = "-o" ] && out="\$a"
@@ -636,18 +654,39 @@ assert_eq "key in the variable, no file, no route named: Jev's level, not the pa
 assert_eq "key in the variable: the header carries it" "Authorization: Bearer stub-env-key-value" "$(cat "$WORK/curl.header" 2>/dev/null)"
 assert_eq "key in the variable: not on the command line" "0" "$(file_has "$WORK/curl.args" 'stub-env-key-value')"
 assert_eq "key in the variable: not in the output" "0" "$(has "$out" 'stub-env-key-value')"
+assert_eq "key in the variable: curl was called" "1" "$([ -f "$WORK/curl.args" ] && echo 1 || echo 0)"
+assert_eq "key in the variable: not in curl's environment" "0" "$([ -f "$WORK/curl.saw_key" ] && echo 1 || echo 0)"
 reset; jev_says 0.98 0.10 0.90 0.02 0.02 0.10 0.05
 out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_MODELS="$SHIPPED" AGENT_TEAM_ROUTE=jev TYPESAFE_API_KEY=stub-env-key-value TYPESAFE_API_KEY_FILE="$WORK/no-key" "$SCRIPT" review "$WORK/plain" 2>&1)"; rc=$?
 assert_eq "jev asked for, key in the variable only: the review runs" "0" "$rc"
 assert_eq "jev asked for, key in the variable only: Jev rated it" "1" "$(ledger | grep -c 'level=2 via jev')"
 assert_eq "key in the variable: not in the run file" "0" "$(ledger | grep -c 'stub-env-key-value')"
+# The key goes to TypeSafe only: no critic inherits it.
+reset
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" TYPESAFE_API_KEY=stub-env-key-value "$SCRIPT" review "$WORK/both" kimi,codex 2>&1)"; rc=$?
+assert_eq "key exported: codex and kimi ran" "2" "$(runs review)"
+assert_eq "key exported: codex does not inherit it" "0" "$([ -f "$WORK/codex.saw_key" ] && echo 1 || echo 0)"
+assert_eq "key exported: kimi does not inherit it" "0" "$([ -f "$WORK/kimi.saw_key" ] && echo 1 || echo 0)"
+reset
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" VAUCHI_AGENT=codex TYPESAFE_API_KEY=stub-env-key-value "$SCRIPT" review "$WORK/both" claude 2>&1)"; rc=$?
+assert_eq "key exported: claude ran" "1" "$(runs review claude)"
+assert_eq "key exported: claude does not inherit it" "0" "$([ -f "$WORK/claude.saw_key" ] && echo 1 || echo 0)"
+# A variable of line breaks only is no key: the file's key is used.
+reset; jev_says 0.98 0.10 0.90 0.02 0.02 0.10 0.05
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_MODELS="$SHIPPED" TYPESAFE_API_KEY=$'\r\n' TYPESAFE_API_KEY_FILE="$WORK/jev.key" "$SCRIPT" route "$WORK/plain" 2>&1)"; rc=$?
+assert_eq "line breaks only in the variable: the file's key is sent" "Authorization: Bearer stub-typesafe-key-value" "$(cat "$WORK/curl.header" 2>/dev/null)"
+reset; jev_says 0.98 0.10 0.90 0.02 0.02 0.10 0.05
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_MODELS="$SHIPPED" AGENT_TEAM_ROUTE=jev TYPESAFE_API_KEY=$'\r\n' TYPESAFE_API_KEY_FILE="$WORK/no-key" "$SCRIPT" route "$WORK/plain" 2>&1)"; rc=$?
+assert_eq "line breaks only and no file: jev asked for is refused" "2" "$rc"
+assert_eq "line breaks only and no file: nothing sent" "0" "$([ -f "$WORK/curl.args" ] && echo 1 || echo 0)"
 reset; jev_says 0.98 0.10 0.90 0.02 0.02 0.10 0.05
 out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_MODELS="$SHIPPED" TYPESAFE_API_KEY=stub-env-key-value TYPESAFE_API_KEY_FILE="$WORK/jev.key" "$SCRIPT" route "$WORK/plain" 2>&1)"; rc=$?
 assert_eq "key in the variable and the file: the variable wins" "Authorization: Bearer stub-env-key-value" "$(cat "$WORK/curl.header" 2>/dev/null)"
 reset; jev_says 0.98 0.10 0.90 0.02 0.02 0.10 0.05
 out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_MODELS="$SHIPPED" AGENT_TEAM_ROUTE=jev TYPESAFE_API_KEY='' TYPESAFE_API_KEY_FILE="$WORK/no-key" "$SCRIPT" route "$WORK/plain" 2>&1)"; rc=$?
 assert_eq "an empty variable and no file: jev asked for still refused" "2" "$rc"
-assert_eq "the refusal names the variable" "1" "$(has "$out" 'TYPESAFE_API_KEY ')"
+assert_eq "the refusal names the variable" "1" "$(has "$out" 'TYPESAFE_API_KEY holds no key')"
+assert_eq "the refusal does not call a set variable unset" "0" "$(has "$out" 'is unset')"
 
 reset; jev_says 0.98 0.10 0.05 0.02 0.02 0.10 0.05
 jev route "$WORK/leaky"
