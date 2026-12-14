@@ -35,7 +35,9 @@ ROUTE=${AGENT_TEAM_ROUTE:-auto}
 JEV_URL=${AGENT_TEAM_JEV_URL:-https://api.typesafe.ai/v1/systemone}
 # Pinned: the questions were checked against this version on held-out diffs.
 JEV_MODEL=${AGENT_TEAM_JEV_MODEL:-jev-1.14.0}
+# The key comes from TYPESAFE_API_KEY when it is set, else from this file.
 JEV_KEY_FILE=${TYPESAFE_API_KEY_FILE:-$HOME/.config/typesafe/api-key}
+jev_key_ready() { [[ -n "${TYPESAFE_API_KEY:-}" || -r "$JEV_KEY_FILE" ]]; }
 JEV_MAX_BYTES=80000
 JEV_USD_PER_MTOK=0.042
 LEVEL=""
@@ -135,7 +137,11 @@ jev_rate() { # $1=repo_dir $2=diff → sets LEVEL, LEVEL_VIA, LEVEL_WHY, JEV_SHO
         '{model: $model, questions: $q[0],
           state: {repository: $repo, changed_paths: ($paths | split("\n")), diff: $diff}}' > "$req"
     # In a header file, not an argument: arguments show in the process list.
-    printf 'Authorization: Bearer %s\n' "$(tr -d '\r\n' < "$JEV_KEY_FILE")" > "$hdr"
+    if [[ -n "${TYPESAFE_API_KEY:-}" ]]; then
+        printf 'Authorization: Bearer %s\n' "${TYPESAFE_API_KEY//[$'\r\n']/}" > "$hdr"
+    else
+        printf 'Authorization: Bearer %s\n' "$(tr -d '\r\n' < "$JEV_KEY_FILE")" > "$hdr"
+    fi
     status=$(curl -sS -o "$resp" -w '%{http_code}' --max-time 60 -H @"$hdr" \
         -H 'Content-Type: application/json' --data-binary @"$req" "$JEV_URL") || status="000"
     rm -f "$hdr" "$req" "$req.diff"
@@ -195,8 +201,8 @@ decide_level() { # $1=repo_dir $2=tags $3=diff → sets LEVEL, LEVEL_VIA, LEVEL_
     esac
     case "$ROUTE" in
         paths) return 0 ;;
-        jev) [[ -r "$JEV_KEY_FILE" ]] || die "AGENT_TEAM_ROUTE=jev but there is no readable key file at $JEV_KEY_FILE (set TYPESAFE_API_KEY_FILE)." ;;
-        auto) [[ -r "$JEV_KEY_FILE" ]] || return 0 ;;
+        jev) jev_key_ready || die "AGENT_TEAM_ROUTE=jev but there is no TypeSafe key: TYPESAFE_API_KEY is unset and no key file is readable at $JEV_KEY_FILE (set TYPESAFE_API_KEY, or TYPESAFE_API_KEY_FILE)." ;;
+        auto) jev_key_ready || return 0 ;;
         *) die "AGENT_TEAM_ROUTE must be auto, jev or paths (got '$ROUTE')" ;;
     esac
     jev_rate "$1" "$3"
