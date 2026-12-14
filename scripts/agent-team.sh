@@ -35,9 +35,15 @@ ROUTE=${AGENT_TEAM_ROUTE:-auto}
 JEV_URL=${AGENT_TEAM_JEV_URL:-https://api.typesafe.ai/v1/systemone}
 # Pinned: the questions were checked against this version on held-out diffs.
 JEV_MODEL=${AGENT_TEAM_JEV_MODEL:-jev-1.14.0}
-# The key comes from TYPESAFE_API_KEY when it is set, else from this file.
+# The key comes from TYPESAFE_API_KEY when it holds one, else from this file.
+# The variable leaves the environment here, so no critic, and not curl,
+# inherits it; the key reaches curl only through a header file.
 JEV_KEY_FILE=${TYPESAFE_API_KEY_FILE:-$HOME/.config/typesafe/api-key}
-jev_key_ready() { [[ -n "${TYPESAFE_API_KEY:-}" || -r "$JEV_KEY_FILE" ]]; }
+unset JEV_KEY_ENV
+JEV_KEY_ENV=${TYPESAFE_API_KEY:-}
+JEV_KEY_ENV=${JEV_KEY_ENV//[$'\r\n']/}
+unset TYPESAFE_API_KEY
+jev_key_ready() { [[ -n "$JEV_KEY_ENV" || -r "$JEV_KEY_FILE" ]]; }
 JEV_MAX_BYTES=80000
 JEV_USD_PER_MTOK=0.042
 LEVEL=""
@@ -137,8 +143,8 @@ jev_rate() { # $1=repo_dir $2=diff → sets LEVEL, LEVEL_VIA, LEVEL_WHY, JEV_SHO
         '{model: $model, questions: $q[0],
           state: {repository: $repo, changed_paths: ($paths | split("\n")), diff: $diff}}' > "$req"
     # In a header file, not an argument: arguments show in the process list.
-    if [[ -n "${TYPESAFE_API_KEY:-}" ]]; then
-        printf 'Authorization: Bearer %s\n' "${TYPESAFE_API_KEY//[$'\r\n']/}" > "$hdr"
+    if [[ -n "$JEV_KEY_ENV" ]]; then
+        printf 'Authorization: Bearer %s\n' "$JEV_KEY_ENV" > "$hdr"
     else
         printf 'Authorization: Bearer %s\n' "$(tr -d '\r\n' < "$JEV_KEY_FILE")" > "$hdr"
     fi
@@ -201,7 +207,7 @@ decide_level() { # $1=repo_dir $2=tags $3=diff → sets LEVEL, LEVEL_VIA, LEVEL_
     esac
     case "$ROUTE" in
         paths) return 0 ;;
-        jev) jev_key_ready || die "AGENT_TEAM_ROUTE=jev but there is no TypeSafe key: TYPESAFE_API_KEY is unset and no key file is readable at $JEV_KEY_FILE (set TYPESAFE_API_KEY, or TYPESAFE_API_KEY_FILE)." ;;
+        jev) jev_key_ready || die "AGENT_TEAM_ROUTE=jev but there is no TypeSafe key: TYPESAFE_API_KEY holds no key and no key file is readable at $JEV_KEY_FILE (set TYPESAFE_API_KEY, or TYPESAFE_API_KEY_FILE)." ;;
         auto) jev_key_ready || return 0 ;;
         *) die "AGENT_TEAM_ROUTE must be auto, jev or paths (got '$ROUTE')" ;;
     esac
@@ -375,6 +381,33 @@ guard_secrets() { # $1=everything a provider will be sent → sets SECRET_NOTE
 GUARD=()
 if command -v timeout >/dev/null 2>&1; then GUARD=(timeout "$TIMEOUT_SECS"); fi
 
+timeout_label() { # AGENT_TEAM_TIMEOUT as written, with "s" when it is a bare number
+    if [[ "$TIMEOUT_SECS" =~ ^[0-9]+$ ]]; then printf '%ss' "$TIMEOUT_SECS"; else printf '%s' "$TIMEOUT_SECS"; fi
+}
+
+timeout_seconds() { # AGENT_TEAM_TIMEOUT in whole seconds; empty when it is no whole number of s, m, h or d
+    local n=${TIMEOUT_SECS%[smhd]}
+    [[ "$n" =~ ^[0-9]+$ ]] || return 0
+    case "${TIMEOUT_SECS:${#n}}" in
+        ''|s) echo "$n" ;;
+        m) echo $((n * 60)) ;;
+        h) echo $((n * 3600)) ;;
+        d) echo $((n * 86400)) ;;
+    esac
+}
+
+# Only the guard stops a critic on time: GNU timeout then exits 124 and
+# BusyBox's 143 (TERM). Either status from a critic that ended early is its
+# own failure.
+critic_timed_out() { # $1=exit status $2=seconds the critic ran
+    local limit
+    [[ ${#GUARD[@]} -gt 0 ]] || return 1
+    [[ "$1" -eq 124 || "$1" -eq 143 ]] || return 1
+    limit=$(timeout_seconds)
+    [[ -n "$limit" && -n "$2" ]] || return 1
+    (( $2 + 1 >= limit ))
+}
+
 # Every critic is started without a tool that writes: codex in its read-only
 # sandbox, kimi with an agent file that lists read tools only (plain
 # `kimi -p` wrote a file when asked, observed 2026-12-01), claude with a
@@ -490,7 +523,7 @@ cleanup() {
 }
 
 run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDERS, TARGET
-    local role="$1" cwd="$2" p entry pid before after n ids run_id failed=0 today rc
+    local role="$1" cwd="$2" p entry pid before after n ids run_id failed=0 today rc started ended
     local gitdir="" run_cwd="$cwd"
     case " $PROVIDERS " in
         *" kimi "*)
@@ -551,10 +584,13 @@ run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDER
     fi
     echo ""
 
+    started=$(date +%s)
     for p in $PROVIDERS; do
         run_cwd="$cwd"
         if [[ -n "$ISOLATED_SNAPSHOT" ]]; then run_cwd="$WORK/tree-$p"; fi
-        ( cd "$run_cwd" && run_provider "$p" "$WORK/$p.out" ) &
+        # The end time is written by the critic's own subshell: waiting in
+        # turn would count a critic that ended early up to the slowest one.
+        ( trap 'date +%s > "$WORK/$p.end"' EXIT; cd "$run_cwd" && run_provider "$p" "$WORK/$p.out" ) &
         PIDS="$PIDS $!:$p"
     done
     for entry in $PIDS; do
@@ -582,8 +618,9 @@ run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDER
         else
             rc=$?
             failed=1
-            if [[ "$rc" -eq 124 ]]; then
-                echo "  TIMED OUT after ${TIMEOUT_SECS}s (rerun at a lower effort or raise AGENT_TEAM_TIMEOUT):"
+            ended=$(cat "$WORK/$p.end" 2>/dev/null || true)
+            if critic_timed_out "$rc" "${ended:+$((ended - started))}"; then
+                echo "  TIMED OUT after $(timeout_label) (rerun at a lower effort or raise AGENT_TEAM_TIMEOUT):"
             else
                 echo "  FAILED to run (exit $rc):"
             fi
