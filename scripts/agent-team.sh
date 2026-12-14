@@ -373,21 +373,20 @@ if command -v timeout >/dev/null 2>&1; then GUARD=(timeout "$TIMEOUT_SECS"); fi
 # sandbox, kimi with an agent file that lists read tools only (plain
 # `kimi -p` wrote a file when asked, observed 2026-12-01), claude with a
 # read-only tool list.
-run_provider() { # $1=provider $2=answer file; reads BRIEF
-    local model effort
+run_provider() { # $1=provider $2=answer file; reads BRIEF → the provider's exit status (124: timed out)
+    local model effort rc
     case "$1" in
         codex)
             model=$(provider_setting codex MODEL)
             effort=$(provider_setting codex EFFORT)
-            if printf '%s' "$BRIEF" \
+            printf '%s' "$BRIEF" \
                 | ${GUARD[@]+"${GUARD[@]}"} codex exec -s read-only ${ISOLATED_SNAPSHOT:+--skip-git-repo-check} \
                     ${model:+-m "$model"} \
                     ${effort:+-c "model_reasoning_effort=$effort"} -o "$2" - \
-                >/dev/null 2>"$2.err"; then
-                return 0
-            fi
+                >/dev/null 2>"$2.err" && return 0
+            rc=$?
             cat "$2.err" >>"$2"
-            return 1
+            return "$rc"
             ;;
         kimi)
             model=$(provider_setting kimi MODEL)
@@ -399,14 +398,13 @@ run_provider() { # $1=provider $2=answer file; reads BRIEF
         claude)
             model=$(provider_setting claude MODEL)
             effort=$(provider_setting claude EFFORT)
-            if printf '%s' "$BRIEF" \
+            printf '%s' "$BRIEF" \
                 | ${GUARD[@]+"${GUARD[@]}"} claude -p --model "${model:-opus}" \
                     ${effort:+--effort "$effort"} \
-                    --tools Read,Grep,Glob --no-session-persistence >"$2" 2>"$2.err"; then
-                return 0
-            fi
+                    --tools Read,Grep,Glob --no-session-persistence >"$2" 2>"$2.err" && return 0
+            rc=$?
             cat "$2.err" >>"$2"
-            return 1
+            return "$rc"
             ;;
     esac
 }
@@ -486,7 +484,7 @@ cleanup() {
 }
 
 run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDERS, TARGET
-    local role="$1" cwd="$2" p entry pid before after n ids run_id failed=0 today
+    local role="$1" cwd="$2" p entry pid before after n ids run_id failed=0 today rc
     local gitdir="" run_cwd="$cwd"
     case " $PROVIDERS " in
         *" kimi "*)
@@ -576,8 +574,13 @@ run_critics() { # $1=role $2=directory the critics run in; reads BRIEF, PROVIDER
                 cp "$WORK/$p.out" "$AGENT_TEAM_OUT/$run_id-$role-$p.md"
             fi
         else
+            rc=$?
             failed=1
-            echo "  FAILED to run:"
+            if [[ "$rc" -eq 124 ]]; then
+                echo "  TIMED OUT after ${TIMEOUT_SECS}s (rerun at a lower effort or raise AGENT_TEAM_TIMEOUT):"
+            else
+                echo "  FAILED to run (exit $rc):"
+            fi
             cat "$WORK/$p.out" 2>/dev/null || true
         fi
         echo ""
