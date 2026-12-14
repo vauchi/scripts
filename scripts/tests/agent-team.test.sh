@@ -79,6 +79,7 @@ for a in "\$@"; do
 done
 cat > "$WORK/codex.prompt"
 [ -f "$WORK/codex.fail" ] && { echo "codex exploded" >&2; exit 1; }
+[ -f "$WORK/codex.exit" ] && { echo "codex stopped" >&2; exit "\$(cat "$WORK/codex.exit")"; }
 cat "$WORK/codex.answer" > "\$outfile"
 EOF
 cat > "$WORK/bin/kimi" <<EOF
@@ -100,6 +101,7 @@ cat > "$WORK/bin/claude" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" > "$WORK/claude.args"
 cat > "$WORK/claude.prompt"
+[ -f "$WORK/claude.exit" ] && { echo "claude stopped" >&2; exit "\$(cat "$WORK/claude.exit")"; }
 cat "$WORK/claude.answer"
 EOF
 chmod +x "$WORK/bin/codex" "$WORK/bin/kimi" "$WORK/bin/claude"
@@ -114,7 +116,7 @@ LEDGER="$WORK/ledger"
 ledger() { cat "$LEDGER"/r[0-9]*.txt 2>/dev/null; }
 reset() {
     rm -rf "$LEDGER"; mkdir -p "$LEDGER"
-    rm -f "$WORK"/*.args "$WORK"/*.prompt "$WORK/codex.fail" "$WORK/kimi.touch" "$WORK/kimi.link" "$WORK/kimi.sleep" "$WORK/kimi.pid"
+    rm -f "$WORK"/*.args "$WORK"/*.prompt "$WORK/codex.fail" "$WORK/codex.exit" "$WORK/claude.exit" "$WORK/kimi.touch" "$WORK/kimi.link" "$WORK/kimi.sleep" "$WORK/kimi.pid"
     answers
 }
 run() {
@@ -247,6 +249,27 @@ assert_eq "one critic fails to run: exit 1" "1" "$rc"
 assert_eq "the other critic's answer is still shown" "1" "$(has "$out" 'kimi finding one')"
 assert_eq "the failure is shown" "1" "$(has "$out" 'codex exploded')"
 assert_eq "a failed run is not in the ledger" "0" "$(runs review codex)"
+assert_eq "a failed run names its exit status" "1" "$(has "$out" 'FAILED to run (exit 1)')"
+
+# `timeout` exits 124 when it stops a critic; the report says so instead of
+# calling it a failure, for codex and for claude alike.
+reset
+printf '124' > "$WORK/codex.exit"
+run review "$WORK/both"
+assert_eq "codex timed out: exit 1" "1" "$rc"
+assert_eq "codex timed out: reported as timed out" "1" "$(has "$out" "TIMED OUT after 900s")"
+assert_eq "codex timed out: not reported as failed" "0" "$(has "$out" 'FAILED to run')"
+reset
+printf '124' > "$WORK/claude.exit"
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" VAUCHI_AGENT=codex "$SCRIPT" review "$WORK/both" claude 2>&1)"; rc=$?
+assert_eq "claude timed out: exit 1" "1" "$rc"
+assert_eq "claude timed out: reported as timed out" "1" "$(has "$out" "TIMED OUT after 900s")"
+assert_eq "claude timed out: its error output is shown" "1" "$(has "$out" 'claude stopped')"
+reset
+printf '1' > "$WORK/claude.exit"
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" VAUCHI_AGENT=codex "$SCRIPT" review "$WORK/both" claude 2>&1)"; rc=$?
+assert_eq "claude fails: reported as failed with its status" "1" "$(has "$out" 'FAILED to run (exit 1)')"
+assert_eq "claude fails: not reported as timed out" "0" "$(has "$out" 'TIMED OUT')"
 
 reset
 out="$(PATH="$WORK/bin:/usr/bin:/bin" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_PROVIDERS_ALL="codex kimi absent-cli claude" "$SCRIPT" review "$WORK/both" 2>&1)"; rc=$?
