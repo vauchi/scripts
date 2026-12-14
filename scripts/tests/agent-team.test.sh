@@ -25,7 +25,7 @@ export VAUCHI_AGENT=claude
 # No model table and no TypeSafe key unless a case names them: providers
 # keep their CLI defaults and paths alone decide the level.
 export AGENT_TEAM_MODELS="$WORK/no-table.tsv"
-unset AGENT_TEAM_ROUTE TYPESAFE_API_KEY_FILE
+unset AGENT_TEAM_ROUTE TYPESAFE_API_KEY_FILE TYPESAFE_API_KEY
 printf 'model = "stub-codex-model"\n' > "$HOME/.codex/config.toml"
 
 pass=0
@@ -540,6 +540,7 @@ out=""; prev=""
 for a in "\$@"; do
     [ "\$prev" = "-o" ] && out="\$a"
     [ "\$prev" = "--data-binary" ] && cp "\${a#@}" "$WORK/curl.body"
+    case "\$prev:\$a" in -H:@*) cp "\${a#@}" "$WORK/curl.header" ;; esac
     prev="\$a"
 done
 cat "$WORK/jev.answer" > "\$out"
@@ -550,7 +551,7 @@ jev_says() { # runtime outside kept secret crypto concurrency weakens
     printf '{"model":"jev-1.14.0","answers":{"runtime_behaviour":{"type":"noul","noul":%s},"outside_input":{"type":"noul","noul":%s},"kept_state":{"type":"noul","noul":%s},"secret_material":{"type":"noul","noul":%s},"cryptography":{"type":"noul","noul":%s},"concurrency":{"type":"noul","noul":%s},"weakens_check":{"type":"noul","noul":%s}},"usage":{"input_tokens":4000,"output_tokens":0}}' \
         "$@" > "$WORK/jev.answer"
     printf '200' > "$WORK/jev.status"
-    rm -f "$WORK/curl.args" "$WORK/curl.body"
+    rm -f "$WORK/curl.args" "$WORK/curl.body" "$WORK/curl.header"
 }
 printf 'stub-typesafe-key-value\n' > "$WORK/jev.key"
 jev() {
@@ -623,6 +624,30 @@ assert_eq "no key file and no route named: paths decide, level 2" "2" "$(level_o
 assert_eq "no key file and no route named: nothing sent" "0" "$([ -f "$WORK/curl.args" ] && echo 1 || echo 0)"
 out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_MODELS="$SHIPPED" AGENT_TEAM_ROUTE=paths TYPESAFE_API_KEY_FILE="$WORK/jev.key" "$SCRIPT" route "$WORK/plain" 2>&1)"; rc=$?
 assert_eq "paths asked for: nothing sent although a key exists" "0" "$([ -f "$WORK/curl.args" ] && echo 1 || echo 0)"
+
+# The key's home exports TYPESAFE_API_KEY; the variable counts as a key
+# where the file does, wins over it, and still reaches curl only through
+# the header file.
+reset; jev_says 0.98 0.80 0.90 0.02 0.02 0.10 0.05
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_MODELS="$SHIPPED" TYPESAFE_API_KEY=stub-env-key-value TYPESAFE_API_KEY_FILE="$WORK/no-key" "$SCRIPT" route "$WORK/plain" 2>&1)"; rc=$?
+assert_eq "key in the variable, no file, no route named: exit 0" "0" "$rc"
+assert_eq "key in the variable, no file, no route named: Jev decides" "1" "$(has "$out" 'via: jev')"
+assert_eq "key in the variable, no file, no route named: Jev's level, not the paths' 2" "3" "$(level_of)"
+assert_eq "key in the variable: the header carries it" "Authorization: Bearer stub-env-key-value" "$(cat "$WORK/curl.header" 2>/dev/null)"
+assert_eq "key in the variable: not on the command line" "0" "$(file_has "$WORK/curl.args" 'stub-env-key-value')"
+assert_eq "key in the variable: not in the output" "0" "$(has "$out" 'stub-env-key-value')"
+reset; jev_says 0.98 0.10 0.90 0.02 0.02 0.10 0.05
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_MODELS="$SHIPPED" AGENT_TEAM_ROUTE=jev TYPESAFE_API_KEY=stub-env-key-value TYPESAFE_API_KEY_FILE="$WORK/no-key" "$SCRIPT" review "$WORK/plain" 2>&1)"; rc=$?
+assert_eq "jev asked for, key in the variable only: the review runs" "0" "$rc"
+assert_eq "jev asked for, key in the variable only: Jev rated it" "1" "$(ledger | grep -c 'level=2 via jev')"
+assert_eq "key in the variable: not in the run file" "0" "$(ledger | grep -c 'stub-env-key-value')"
+reset; jev_says 0.98 0.10 0.90 0.02 0.02 0.10 0.05
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_MODELS="$SHIPPED" TYPESAFE_API_KEY=stub-env-key-value TYPESAFE_API_KEY_FILE="$WORK/jev.key" "$SCRIPT" route "$WORK/plain" 2>&1)"; rc=$?
+assert_eq "key in the variable and the file: the variable wins" "Authorization: Bearer stub-env-key-value" "$(cat "$WORK/curl.header" 2>/dev/null)"
+reset; jev_says 0.98 0.10 0.90 0.02 0.02 0.10 0.05
+out="$(PATH="$WORK/bin:$PATH" AGENT_TEAM_LEDGER="$LEDGER" AGENT_TEAM_MODELS="$SHIPPED" AGENT_TEAM_ROUTE=jev TYPESAFE_API_KEY='' TYPESAFE_API_KEY_FILE="$WORK/no-key" "$SCRIPT" route "$WORK/plain" 2>&1)"; rc=$?
+assert_eq "an empty variable and no file: jev asked for still refused" "2" "$rc"
+assert_eq "the refusal names the variable" "1" "$(has "$out" 'TYPESAFE_API_KEY ')"
 
 reset; jev_says 0.98 0.10 0.05 0.02 0.02 0.10 0.05
 jev route "$WORK/leaky"
