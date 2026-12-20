@@ -454,6 +454,9 @@ expect_category "Gradle JDK image transform incompatibility" \
 expect_category "local filesystem permission failure" \
     "error: failed to write dependencies to '/builds/vauchi/core/target/debug/deps/foo.d': Permission denied (os error 13)" \
     "filesystem-permission"
+expect_category "SQLite database volume permission failure" \
+    "sqlite3.OperationalError: attempt to write a readonly database" \
+    "filesystem-permission"
 expect_category "external Vaultwarden contract drift" \
     "ERROR: Vaultwarden item 'Deployment Identity' does not contain the Infisical machine identity" \
     "external-config-drift"
