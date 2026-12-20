@@ -128,11 +128,11 @@ callers_android=$(app_pref_callers "$WORKSPACE_ROOT/$ANDROID_DIR/app/src/main")
 callers_ios=$(app_pref_callers "$WORKSPACE_ROOT/ios/Vauchi")
 # cli and tui become cli-display and tui-display (private#1233); a
 # checkout that has not followed is read under its old name.
-CLI_DIR=cli-display
-[ -d "$WORKSPACE_ROOT/cli-display" ] || [ ! -d "$WORKSPACE_ROOT/cli" ] || CLI_DIR=cli
+CLI_SRC=cli-display/cli-display/src
+[ -d "$WORKSPACE_ROOT/cli-display" ] || [ ! -d "$WORKSPACE_ROOT/cli" ] || CLI_SRC=cli/src
 TUI_DIR=tui-display
 [ -d "$WORKSPACE_ROOT/tui-display" ] || [ ! -d "$WORKSPACE_ROOT/tui" ] || TUI_DIR=tui
-callers_cli=$(app_pref_callers "$WORKSPACE_ROOT/$CLI_DIR/src")
+callers_cli=$(app_pref_callers "$WORKSPACE_ROOT/$CLI_SRC")
 callers_tui=$(app_pref_callers "$WORKSPACE_ROOT/$TUI_DIR/src")
 # ADR-078 renamed linux-gtk and linux-qt (private#1029). A checkout that
 # still has the old directory is read there; looking for one name only

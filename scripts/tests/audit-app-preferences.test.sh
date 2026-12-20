@@ -82,9 +82,9 @@ RS
 # has not is still read under the old name (test_cli_sentinel above).
 test_display_directories_counted() {
     root=$(mktemp -d)
-    mkdir -p "$root/cli-display/src" "$root/tui-display/src"
+    mkdir -p "$root/cli-display/cli-display/src" "$root/tui-display/src"
     printf 'fn w(v: &Vauchi) {\n    v.app_preferences();\n    v.set_app_preferences(p);\n}\n' \
-        >"$root/cli-display/src/s.rs"
+        >"$root/cli-display/cli-display/src/s.rs"
     printf 'fn w(v: &Vauchi) {\n    v.app_preferences();\n}\n' \
         >"$root/tui-display/src/s.rs"
     out=$("$SCRIPT" "$root")

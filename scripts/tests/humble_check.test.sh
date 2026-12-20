@@ -993,10 +993,9 @@ CPP
 test_terminal_renames_keep_their_rules() {
     root=$(mktemp -d)
     old_ws=$(mktemp -d)
-    for dir in "$root/cli-display" "$old_ws/cli"; do
-        mkdir -p "$dir/src"
-        printf '} else if e.to_string().starts_with("network") { retry(); }\n' >"$dir/src/errors.rs"
-    done
+    mkdir -p "$root/cli-display/cli-display/src" "$old_ws/cli/src"
+    printf '} else if e.to_string().starts_with("network") { retry(); }\n' >"$root/cli-display/cli-display/src/errors.rs"
+    printf '} else if e.to_string().starts_with("network") { retry(); }\n' >"$old_ws/cli/src/errors.rs"
     for given in cli-display cli; do
         out=$(python3 "$SCRIPT" --repo "$given" --repo-path "$root/cli-display" --config "$CONFIG")
         assert_eq "cli-display: --repo $given counts the match" "1" \

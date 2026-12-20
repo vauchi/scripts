@@ -76,6 +76,11 @@
     "tui": "tui-display",
     "android": "android-app"
   },
+  "source_root_fallbacks": {
+    "cli-display/cli-display/src": [
+      "cli-display/src"
+    ]
+  },
   "standalone_repos": {
     "android-display": {
       "rules_from": "android-app",
@@ -101,7 +106,7 @@
     },
     "cli-display": {
       "source_roots": [
-        "cli-display/src"
+        "cli-display/cli-display/src"
       ],
       "extensions": [
         ".rs"

@@ -42,12 +42,12 @@
     - |
       export FETCH_SCRIPT_PATH="scripts/humble_check.py"
       export FETCH_SCRIPT_OUTPUT=".ratchet-scripts/humble_check.py"
-      export FETCH_SCRIPT_SHA256="6c4b191963bd58c42507cad86c17b5d090ebf5c80b1ad58db76813c41027fcf4"
+      export FETCH_SCRIPT_SHA256="6004acd2df36e81211641fdc075a58983267e58090ed8a01a566beb9ac631706"
     - !reference [.verified-fetch-script, before_script]
     - |
       export FETCH_SCRIPT_PATH="scripts/humble_check_rules.json"
       export FETCH_SCRIPT_OUTPUT=".ratchet-scripts/humble_check_rules.json"
-      export FETCH_SCRIPT_SHA256="08d737def2804b0bbdf20d7c049563cd528fb563b9dbd9ff6ec408e374b3a821"
+      export FETCH_SCRIPT_SHA256="473e70681464d4ff3c085551cc60292be30d459dd3478a30ceedb13e100c105d"
     - !reference [.verified-fetch-script, before_script]
     - |
       export FETCH_SCRIPT_PATH="scripts/humble_check.baseline.json"

@@ -251,6 +251,20 @@ def resolve_source_root(repo_path: Path, repo: str, rel: str) -> Path:
     return repo_path.joinpath(*parts)
 
 
+def configured_source_root(config: dict, workspace_root: Path, repo_path: Path | None, repo: str, rel: str) -> Path:
+    candidates = [rel, *config.get("source_root_fallbacks", {}).get(rel, [])]
+    for candidate in candidates:
+        if repo_path is not None:
+            root = resolve_source_root(repo_path, repo, candidate)
+        else:
+            root = workspace_source_root(config, workspace_root, candidate)
+        if root.is_dir():
+            return root
+    if repo_path is not None:
+        return resolve_source_root(repo_path, repo, rel)
+    return workspace_source_root(config, workspace_root, rel)
+
+
 def scan_repo(
     workspace_root: Path,
     repo: str,
@@ -281,10 +295,7 @@ def scan_repo(
     strict = repo_config.get("strict_sources", False)
 
     for rel in source_roots:
-        if repo_path is not None:
-            root = resolve_source_root(repo_path, repo, rel)
-        else:
-            root = workspace_source_root(config, workspace_root, rel)
+        root = configured_source_root(config, workspace_root, repo_path, repo, rel)
         if strict:
             for candidate in (root, *root.parents):
                 if candidate.is_symlink():
