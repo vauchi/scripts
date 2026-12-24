@@ -106,6 +106,11 @@ expect_category "Gradle dependency locking diagnostic has an exact boundary" \
     "${GRADLE_LOCK_CONFLICT}extra" "unknown"
 expect_category "ordinary successful strict resolution is not a conflict" \
     "Resolved Core dependencies with strict locking enabled" "unknown"
+CONTRACT_COHORT_MISMATCH="Unexpected contract cohort on debugRuntimeClasspath: [0.105.0]"
+expect_category "Android dependency guard rejects a stale contract cohort" \
+    "$CONTRACT_COHORT_MISMATCH" "dep-resolution"
+expect_escalate "Android contract cohort mismatch is actionable" \
+    "$CONTRACT_COHORT_MISMATCH" "false"
 expect_category "cargo-deny rejects duplicate contract versions" \
     "2026-11-13T08:30:54Z 01E error[duplicate]: found 2 duplicate entries for crate 'vauchi-contract'" \
     "dep-resolution"

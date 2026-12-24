@@ -64,7 +64,7 @@ CATS=(
   "template-contract"
   "lint" "lint"
   "toolchain-compatibility"
-  "semver-api-compatibility" "yaml-syntax" "just-syntax" "template-contract" "secret-decoding" "c-ffi-cross" "branch-protection" "authorization" "target-health" "runner-infrastructure" "toolchain-compatibility" "filesystem-permission" "external-config-drift" "transient-network" "timeout" "dep-resolution"
+  "semver-api-compatibility" "yaml-syntax" "just-syntax" "template-contract" "secret-decoding" "c-ffi-cross" "branch-protection" "authorization" "target-health" "runner-infrastructure" "toolchain-compatibility" "filesystem-permission" "external-config-drift" "transient-network" "timeout" "dep-resolution" "dep-resolution"
   "missing-tool" "compile-error" "lint" "lint" "test-failure" "duplicate-publish" "artifact-gap"
 )
 PATS=(
@@ -104,6 +104,7 @@ PATS=(
   "(Vaultwarden item( name)? .* (does not contain|not found|is ambiguous|is missing|has neither|has no)|Vaultwarden item search (failed|returned invalid data)|could not extract .* from Vaultwarden item|^ERROR: '[^']+' has neither a .* custom field)"
   "(Could not resolve host:|DNS: transient error \(try again later\)|Connection reset by peer|Received status code 429 from server([[:space:]:]|$)|fatal: unable to access '[^']+': Failed to connect to [^[:space:]]+(:[0-9]+| port [0-9]+) after [0-9]+ ms: Could not connect to server|curl: \\(22\\) The requested URL returned error: (502|503|504)([[:space:]]|$))"
   "(exceeded maximum timeout|Job exceeded|execution took longer than [0-9]+[hms]|context deadline exceeded|TIMEOUT[[:space:]]+\\[[[:space:]]*[0-9]+([.][0-9]+)?s\\])"
+  "Unexpected (android-display|contract) cohort on [^:]+: \\[[^]]*\\]"
   "(failed to select a version|Constraint path:.*because of the following reason: Dependency version enforced by Dependency Locking([[:space:]]|$)|[0-9]+ (low|moderate|high|critical) severity (vulnerability|vulnerabilities)|error: [0-9]+ (vulnerability|vulnerabilities) found!|error: [0-9]+ denied warnings? found!|error\\[(vulnerability|duplicate|unmaintained)\\]:)"
   "(command not found|: not found|xvfb-run is required in CI)"
   "(error\\[E[0-9]+\\]|error CS[0-9]{4}:|error: missing argument for parameter|No value passed for parameter|cannot find '[^']+' in scope|undefined reference to)"
@@ -150,6 +151,7 @@ FIXES=(
   "Restore the Vaultwarden session and one exact-name item with validated fields; remove or rename duplicates and never print secret material."
   "Runner or registry networking is unavailable; restore connectivity, then retry without changing application code."
   "Optimise the job or raise the .timeout-* template; suspect resource starvation before code."
+  "Align the Android dependency declaration, dependency guard, and lockfile to one released cohort; preserve verifyDisplayDependency."
   "Refresh the dependency constraint or lockfile so it selects a patched compatible version."
   "Install the tool in before_script (prefer cargo-binstall) or fix the runner image."
   "Read the rustc diagnostic; fix the source. Reproduce with cargo check -p <crate>."
