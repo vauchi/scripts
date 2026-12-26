@@ -108,11 +108,11 @@ check_file() {
         /vci02-ok/  { ok2 = 1 }
         /vci04-ok/  { ok4 = 1 }
         /vci07-ok/  { ok7 = 1 }
-        /^[ \t]{1,2}[A-Za-z_][A-Za-z0-9_-]*:/ {
+        /^[ \t][ \t]?[A-Za-z_][A-Za-z0-9_-]*:/ {
             in_env = 0
             in_tags = 0
         }
-        /^[ \t]{1,2}environment:/ {
+        /^[ \t][ \t]?environment:/ {
             in_env = 1
             val = $0
             sub(/^[ \t]*environment:[ \t]*/, "", val)
@@ -133,7 +133,7 @@ check_file() {
                 env_line = NR
             }
         }
-        /^[ \t]{1,2}tags:/ {
+        /^[ \t][ \t]?tags:/ {
             in_tags = 1
             if ($0 ~ /(release-linux|release-macos|\$RELEASE_TIER_[A-Z0-9_]*)/) {
                 rel_tag = 1
