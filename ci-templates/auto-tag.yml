@@ -42,6 +42,10 @@
   stage: auto-tag
   image: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/alpine:3.21
   tags: [docker]
+  # vci07-ok: #807 S1 environment declaration before release-tier runner rollout
+  environment:
+    name: bot-push
+    action: prepare
   needs: []
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"

@@ -22,6 +22,10 @@
 
 .plan-sync:
   stage: .post
+  # vci07-ok: #807 S1 environment declaration before release-tier runner rollout
+  environment:
+    name: bot-push
+    action: prepare
   image: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/node:20-slim
   tags: [docker]
   variables:

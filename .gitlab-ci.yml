@@ -363,6 +363,10 @@ secret_detection:
 # PROJECT_ACCESS_TOKEN must be allowed to create protected tags here.
 tag:ci-templates:
   stage: deploy
+  # vci07-ok: #807 S1 environment declaration before release-tier runner rollout
+  environment:
+    name: bot-push
+    action: prepare
   image: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/alpine:3.21
   tags: [docker]
   interruptible: false
@@ -397,6 +401,10 @@ tag:ci-templates:
 # Added as Phase 3 T3.4 of 2026-04-22-ci-pipeline-health-audit.
 resource-group:reset:
   stage: metrics
+  # vci07-ok: #807 S1 environment declaration before release-tier runner rollout
+  environment:
+    name: bot-push
+    action: prepare
   image: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/alpine:3.21
   tags: [docker]
   rules:

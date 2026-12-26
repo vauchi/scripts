@@ -361,6 +361,10 @@ secret_detection:
 # Requires PROJECT_ACCESS_TOKEN CI variable (group-level, same as release.yml and plan-sync.yml).
 .security-vet-autofix-job:
   extends: .security-vet-job
+  # vci07-ok: #807 S1 environment declaration before release-tier runner rollout
+  environment:
+    name: bot-push
+    action: prepare
   interruptible: false  # Must complete push+MR creation
   resource_group: vet-autofix-push
   script:

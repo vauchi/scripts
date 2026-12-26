@@ -30,6 +30,10 @@ sync:vendor-locales:
   image: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/debian:stable-slim
   stage: lint
   tags: [docker]
+  # vci07-ok: #807 S1 environment declaration before release-tier runner rollout
+  environment:
+    name: bot-push
+    action: prepare
   needs: []
   variables:
     GIT_STRATEGY: clone
