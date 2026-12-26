@@ -62,7 +62,7 @@ trailer_values() { # stdin: message → Shipped-in values, one per line
 values_valid() { # $1=values (newline separated) → 0 when every one is valid and there is one
     [ -n "$1" ] || return 1
     while IFS= read -r v; do
-        printf '%s\n' "$v" | grep -qxE "$VALUE_RE" || return 1
+        grep -qxE "$VALUE_RE" <<< "$v" || return 1
     done <<EOF
 $1
 EOF
@@ -98,7 +98,7 @@ resolve() { # $1=value → 0 resolved, 1 refuted, 2 cannot tell
     project="${GITLAB_GROUP:-vauchi}%2F$repo"
     if [ "$ref" != "${ref#*!}" ]; then
         body=$(api_get "projects/$project/merge_requests/$target") || return 2
-        printf '%s' "$body" | grep -qE '"state": *"merged"' && return 0
+        grep -qE '"state": *"merged"' <<< "$body" && return 0
         return 1
     fi
     # The merge base of a commit and main is the commit itself exactly when
@@ -115,7 +115,7 @@ resolve() { # $1=value → 0 resolved, 1 refuted, 2 cannot tell
 check_message() { # $1=message $2=paths $3=resolve(0/1) → 0 ok, 1 violation, 2 cannot tell
     local msg="$1" paths="$2" do_resolve="$3" subject values v rc worst=0
     subject=$(printf '%s\n' "$msg" | head -n 1)
-    printf '%s' "$subject" | grep -qE '^wip: ' && return 0
+    grep -qE '^wip: ' <<< "$subject" && return 0
     [ -n "$paths" ] || return 0
     values=$(printf '%s\n' "$msg" | trailer_values)
     if ! values_valid "$values"; then

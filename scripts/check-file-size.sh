@@ -101,7 +101,7 @@ get_baseline() {
 has_suppression() {
     local filepath="$1"
     # Check line 1 for // allow(large_file)
-    head -1 "$filepath" 2>/dev/null | grep -q '//.*allow(large_file)' && return 0
+    grep -q '//.*allow(large_file)' < <(head -1 "$filepath" 2>/dev/null) && return 0
     return 1
 }
 

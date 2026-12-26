@@ -47,7 +47,7 @@ list_merged_branches() {
         | grep -vE '^\*|^[[:space:]]+main$' \
         | sed 's/^[[:space:]+]*//' || true)
     for candidate in $all_local; do
-        echo "$merged" | grep -qxF "$candidate" && continue
+        grep -qxF "$candidate" <<< "$merged" && continue
         if git -C "$dir" diff --quiet origin/main..."$candidate" -- 2>/dev/null; then
             merged=$(printf '%s\n%s' "$merged" "$candidate")
         fi

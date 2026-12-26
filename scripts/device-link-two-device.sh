@@ -69,7 +69,7 @@ labels() {
 }
 
 has_label() {
-    labels "$1" | grep -qxF "$2"
+    grep -qxF "$2" < <(labels "$1")
 }
 
 # Tap a node by its exact text or content-desc. Both are checked because
@@ -149,7 +149,7 @@ decode_host_qr() {
 for serial in "$HOST" "$JOINER"; do
     adb -s "$serial" get-state >/dev/null 2>&1 \
         || { echo "device $serial is not attached" >&2; exit 2; }
-    adb -s "$serial" shell pm list packages 2>/dev/null | grep -q "$APP_ID" \
+    grep -q "$APP_ID" < <(adb -s "$serial" shell pm list packages 2>/dev/null) \
         || { echo "$APP_ID is not installed on $serial" >&2; exit 2; }
 done
 command -v swift >/dev/null 2>&1 \

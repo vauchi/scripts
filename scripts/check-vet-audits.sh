@@ -33,7 +33,7 @@ else
     fi
 fi
 
-if printf '%s\n' "$DIFF_CONTENT" | grep -qE '^\+\[\[audits\.'; then
+if grep -qE '^\+\[\[audits\.' <<< "$DIFF_CONTENT"; then
     added="$(printf '%s\n' "$DIFF_CONTENT" | grep -E '^\+\[\[audits\.' | head -3)"
     log_error "$added"
     die "VSC01: staged diff adds a cargo-vet [[audits]] entry (a human attestation an AI cannot make) — fix: add [[exemptions.<crate>]] in supply-chain/config.toml instead; humans commit real audits with VAUCHI_HUMAN_AUDIT=1. [_private/docs/lint-errors/vsc01-no-ai-audits.md]"

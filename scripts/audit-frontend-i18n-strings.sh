@@ -89,12 +89,12 @@ is_linux_qt_infrastructure_string() {
         # CSS font-family templates that get truncated by the line matcher
         font-family*|*\\) return 0 ;;
     esac
-    if printf '%s\n' "$1" | grep -Eq '^[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]]*$'; then
+    if grep -Eq '^[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]]*$' <<< "$1"; then
         return 0
     fi
     # Object-name identifiers: lowercase letters/digits/underscores/hyphens,
     # no spaces. Qt test/a11y handles commonly use either separator.
-    if printf '%s' "$1" | grep -Eq '^[a-z_][a-z0-9_-]*$'; then
+    if grep -Eq '^[a-z_][a-z0-9_-]*$' <<< "$1"; then
         return 0
     fi
     return 1
@@ -103,7 +103,7 @@ is_linux_qt_infrastructure_string() {
 # A Core protocol name (ReplaceSurface, Text) or a key sequence (Ctrl+K,
 # Alt+Down): one token, no spaces.
 is_linux_qt_key_string() {
-    printf '%s' "$1" | grep -Eq '^([A-Z][A-Za-z0-9]*|(Ctrl|Alt|Shift|Meta)(\+[A-Za-z0-9]+)+)$'
+    grep -Eq '^([A-Z][A-Za-z0-9]*|(Ctrl|Alt|Shift|Meta)(\+[A-Za-z0-9]+)+)$' <<< "$1"
 }
 
 # Extract the contents of every double-quoted string literal from stdin.

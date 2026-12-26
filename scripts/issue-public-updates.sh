@@ -22,7 +22,7 @@ fi
 description="$1"
 heading='## Public updates once done and tested'
 
-if printf '%s\n' "$description" | grep -qx "$heading"; then
+if grep -qx "$heading" <<< "$description"; then
     printf '%s' "$description"
     exit 0
 fi

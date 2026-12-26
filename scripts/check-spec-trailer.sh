@@ -54,9 +54,9 @@ report() { # $1=subject $2=paths $3=heading for the paths
 check_message() { # $1=message $2=protocol paths $3=heading → 0 ok, 1 violation
     local subject
     subject=$(printf '%s\n' "$1" | head -n 1)
-    printf '%s' "$subject" | grep -qE '^(feat|fix|refactor): ' || return 0
+    grep -qE '^(feat|fix|refactor): ' <<< "$subject" || return 0
     [ -n "$2" ] || return 0
-    if printf '%s\n' "$1" | grep -vE '^#' | grep -qE '^Spec: [^[:space:]]'; then
+    if grep -qE '^Spec: [^[:space:]]' < <(grep -vE '^#' <<< "$1"); then
         return 0
     fi
     report "$subject" "$2" "$3"

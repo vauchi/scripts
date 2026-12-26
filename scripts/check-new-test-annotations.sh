@@ -119,8 +119,7 @@ while IFS= read -r file; do
 
         if [ "$has_ann" -eq 0 ]; then
             # Extract the function name from lines following #[test]
-            fn_name=$(sed -n "$((tl + 1)),$((tl + 5))p" "$file" |
-                grep -m1 'fn[[:space:]]' |
+            fn_name=$(grep -m1 'fn[[:space:]]' < <(sed -n "$((tl + 1)),$((tl + 5))p" "$file") |
                 sed 's/.*fn[[:space:]]*\([a-zA-Z_][a-zA-Z0-9_]*\).*/\1/' || true)
             MISSING=$((MISSING + 1))
             REPORT="${REPORT}  ${file}:${tl} — ${fn_name:-unknown}()\n"

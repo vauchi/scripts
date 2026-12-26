@@ -31,8 +31,7 @@ git -C "$REPO_DIR" rev-parse --git-dir >/dev/null 2>&1 || {
 }
 
 # Find every FLAKY quarantine marker (file:line:content).
-hits="$(grep -rnE 'ignore[[:space:]]*=[[:space:]]*"FLAKY' \
-    --include='*.rs' "$REPO_DIR" 2>/dev/null || true)"
+hits="$(find "$REPO_DIR" -type f -name '*.rs' -exec grep -nHE 'ignore[[:space:]]*=[[:space:]]*"FLAKY' {} + 2>/dev/null || true)"
 [ -n "$hits" ] || { echo "  flaky-SLA OK (no quarantined tests)"; exit 0; }
 
 while IFS= read -r hit; do
@@ -43,7 +42,7 @@ while IFS= read -r hit; do
     text="${hit#*:*:}"
 
     # Policy requires a tracking issue URL in the marker.
-    if ! printf '%s' "$text" | grep -qE 'https?://'; then
+    if ! grep -qE 'https?://' <<< "$text"; then
         err "$file:$line: VFL01: FLAKY quarantine lacks a tracking issue URL — fix: '#[ignore = \"FLAKY: <issue-url>\"]'. [$PAGE]"
     fi
 

@@ -295,7 +295,7 @@ resolve_repo() {
     if [[ -n "$arg" ]]; then
         arg=$(_workspace_repo_name "$arg")
         # Validate it's in the allowed list
-        if echo " $allowed " | grep -q " $arg "; then
+        if grep -q " $arg " <<< " $allowed "; then
             echo "$arg"
             return 0
         fi
@@ -311,7 +311,7 @@ resolve_repo() {
             echo "$allowed"
             return 0
         fi
-        if echo " $allowed " | grep -q " $detected "; then
+        if grep -q " $detected " <<< " $allowed "; then
             echo "$detected"
         else
             echo "ERROR: detected repo '$detected' does not support '$operation'" >&2

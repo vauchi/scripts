@@ -70,7 +70,7 @@ for ROOT in "$@"; do
         HITS=$(rg --no-messages --with-filename --line-number --no-heading \
             --type rust -e "$PATTERN" "$ROOT" 2>/dev/null || true)
     else
-        HITS=$(grep -rnE --include='*.rs' "$PATTERN" "$ROOT" 2>/dev/null || true)
+        HITS=$(find "$ROOT" -type f -name '*.rs' -exec grep -nHE "$PATTERN" {} + 2>/dev/null || true)
     fi
 
     while IFS= read -r HIT; do
@@ -84,7 +84,7 @@ for ROOT in "$@"; do
         CONTENT=$(echo "$HIT" | cut -d: -f3-)
 
         # Allow-list check 1: sentinel on the same line.
-        if echo "$CONTENT" | grep -qF "$SENTINEL"; then
+        if grep -qF "$SENTINEL" <<< "$CONTENT"; then
             continue
         fi
 
@@ -94,7 +94,7 @@ for ROOT in "$@"; do
         PREV_LINE=$((LINE - 1))
         if [ "$PREV_LINE" -ge 1 ]; then
             PREV_CONTENT=$(sed -n "${PREV_LINE}p" "$FILE" 2>/dev/null || echo "")
-            if echo "$PREV_CONTENT" | grep -qF "$SENTINEL"; then
+            if grep -qF "$SENTINEL" <<< "$PREV_CONTENT"; then
                 continue
             fi
         fi

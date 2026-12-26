@@ -35,7 +35,7 @@ fi
 # the "${MOUNT_POINT} 1" line macOS creates when the point is occupied —
 # which is exactly the broken state this script exists to repair, so it
 # would report success and change nothing.
-if /sbin/mount | grep -qF " on ${MOUNT_POINT} ("; then
+if grep -qF " on ${MOUNT_POINT} (" < <(/sbin/mount); then
   echo "setup-ramdisk: already mounted at ${MOUNT_POINT}"
   exit 0
 fi

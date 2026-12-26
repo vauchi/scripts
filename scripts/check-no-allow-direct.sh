@@ -95,7 +95,7 @@ for ROOT in "$@"; do
         CONTENT=$(sed -n "${LINE}p" "$FILE")
 
         # (1) Skip pure-comment lines (optional leading ws, then //).
-        if echo "$CONTENT" | grep -Eq '^[[:space:]]*//'; then
+        if grep -Eq '^[[:space:]]*//' <<< "$CONTENT"; then
             continue
         fi
 
@@ -112,19 +112,19 @@ for ROOT in "$@"; do
             */vauchi-core/src/api/vauchi/sync_http.rs)
                 START=$((LINE > 40 ? LINE - 40 : 1))
                 CONTEXT=$(sed -n "${START},${LINE}p" "$FILE")
-                if echo "$CONTENT" | grep -qE \
-                    'allow_direct[[:space:]]*:[[:space:]]*true' \
-                    && echo "$CONTEXT" | grep -q \
-                        'fn create_bootstrap_transport_direct'; then
+                if grep -qE \
+                    'allow_direct[[:space:]]*:[[:space:]]*true' <<< "$CONTENT" \
+                    && grep -q \
+                        'fn create_bootstrap_transport_direct' <<< "$CONTEXT"; then
                     continue
                 fi
                 ;;
             */vauchi-core/src/network/http_transport.rs)
                 START=$((LINE > 20 ? LINE - 20 : 1))
                 CONTEXT=$(sed -n "${START},${LINE}p" "$FILE")
-                if echo "$CONTENT" | grep -qE \
-                    'allow_direct[[:space:]]*:[[:space:]]*true' \
-                    && echo "$CONTEXT" | grep -q 'pub fn for_testing'; then
+                if grep -qE \
+                    'allow_direct[[:space:]]*:[[:space:]]*true' <<< "$CONTENT" \
+                    && grep -q 'pub fn for_testing' <<< "$CONTEXT"; then
                     continue
                 fi
                 ;;
@@ -230,7 +230,7 @@ for ROOT in "$@"; do
                 ;;
         esac
 
-        if echo "$CONTENT" | grep -Eq '^[[:space:]]*(//|#)'; then
+        if grep -Eq '^[[:space:]]*(//|#)' <<< "$CONTENT"; then
             continue
         fi
 

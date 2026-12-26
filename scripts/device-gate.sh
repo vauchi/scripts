@@ -342,7 +342,7 @@ ensure_android_ready() {
         sleep 2
         # Already unlocked? (keyguard not the FOCUSED window — a bare
         # NotificationShade grep also matches its always-present window)
-        if ! "${adb[@]}" shell dumpsys window 2>/dev/null | grep mCurrentFocus | grep -q "NotificationShade"; then
+        if ! grep -q "NotificationShade" < <("${adb[@]}" shell dumpsys window 2>/dev/null | grep mCurrentFocus); then
             echo "  Android device awake + unlocked"
             return 0
         fi
@@ -358,7 +358,7 @@ ensure_android_ready() {
         sleep 1
         "${adb[@]}" shell input tap 875 1620 >/dev/null 2>&1   # PIN-pad confirm arrow (1080x2220)
         sleep 2
-        if ! "${adb[@]}" shell dumpsys window 2>/dev/null | grep mCurrentFocus | grep -q "NotificationShade"; then
+        if ! grep -q "NotificationShade" < <("${adb[@]}" shell dumpsys window 2>/dev/null | grep mCurrentFocus); then
             echo "  Android device woken + unlocked (PIN)"
             return 0
         fi

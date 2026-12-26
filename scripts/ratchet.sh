@@ -54,7 +54,7 @@ done
 [ -n "$BASELINE" ] && [ -n "$DIRECTION" ] && [ -n "$CURRENT" ] || usage
 case "$DIRECTION" in up|down) ;; *) echo "ratchet.sh: --direction must be up|down" >&2; usage ;; esac
 # Numeric (int or float) sanity on the current value.
-printf '%s' "$CURRENT" | grep -qE '^-?[0-9]+([.][0-9]+)?$' || {
+grep -qE '^-?[0-9]+([.][0-9]+)?$' <<< "$CURRENT" || {
     echo "ratchet.sh: --current must be numeric (got '$CURRENT')" >&2; exit 2; }
 
 write_baseline() {
@@ -70,7 +70,7 @@ if [ ! -f "$BASELINE" ]; then
 fi
 
 BASE="$(grep -vE '^[[:space:]]*(#|$)' "$BASELINE" | head -1 | tr -d '[:space:]')"
-printf '%s' "$BASE" | grep -qE '^-?[0-9]+([.][0-9]+)?$' || {
+grep -qE '^-?[0-9]+([.][0-9]+)?$' <<< "$BASE" || {
     echo "ratchet.sh: baseline file $BASELINE must hold one number (got '$BASE')" >&2; exit 2; }
 
 # awk truth helpers (float-safe): cmp a OP b.

@@ -171,7 +171,7 @@ for i in "${!CATS[@]}"; do
   cat="${CATS[$i]}"
   pat="${PATS[$i]}"
   fix="${FIXES[$i]}"
-  line=$(printf '%s\n' "$TRACE" | grep -m1 -E "$pat" 2>/dev/null || true)
+  line=$(grep -m1 -E "$pat" <<< "$TRACE" 2>/dev/null || true)
   if [[ -n "$line" ]]; then
     # Trim leading whitespace and cap length for the signature field.
     sig=$(printf '%s' "$line" | sed -E 's/^[[:space:]]+//' | head -c 200)
