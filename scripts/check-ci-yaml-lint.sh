@@ -21,10 +21,19 @@
 #          replace them, and a repo without the template has none; a merge
 #          then cancels main pipelines another repo's release waits on —
 #          Core's tag behind e2e, its bump MR behind android (#632).
+#   VCI07  a job declaring a release secret environment (release-signing,
+#          android-release, ios-release, bot-push, github-mirror,
+#          content-signing) must run on release-tier tags and never on
+#          merge_request_event; a job on release-tier tags must never run
+#          on merge_request_event (vauchi/private#807 Step 8).
+#   VCI08  `git remote set-url` embedding a long-lived bot/push token
+#          (PROJECT_ACCESS_TOKEN or CI_PUSH_TOKEN*) writes the credential
+#          into .git/config on persistent runners (vauchi/private#807).
 # Suppress per job with `# vci02-ok: <why>` / per line with
 # `# vci03-ok: <why>` / `# vci04-ok: <why>` / in the workflow block with
-# `# vci05-ok: <why>`.
-# Rule pages: _private/docs/lint-errors/vci02-*.md … vci05-*.md
+# `# vci05-ok: <why>` / per job with `# vci07-ok: <why>` / per line with
+# `# vci08-ok: <why>`.
+# Rule pages: _private/docs/lint-errors/vci02-*.md … vci08-*.md
 # Self-test: scripts/tests/check-ci-yaml-lint.test.sh
 # Called by: pre-commit (staged *.gitlab-ci.yml, ci-templates/*.yml)
 
@@ -47,7 +56,16 @@ check_file() {
                 name == "promote:latest" || name == "promote:docker:latest" ||
                 name ~ /^publish:package:/
         }
+        function is_release_env(name) {
+            return name == "release-signing" || name == "android-release" ||
+                name == "ios-release" || name == "bot-push" ||
+                name == "github-mirror" || name == "content-signing"
+        }
         function flush() {
+            if (mr_rule_pending) {
+                mr_active = 1
+                mr_rule_pending = 0
+            }
             if (top != "" && has_ext && has_bs && !has_ref && !ok2) {
                 printf "  %s:%d: VCI02: job \"%s\" extends a template but replaces its before_script — fix: start the list with !reference [<template>, before_script] (or annotate # vci02-ok: <why>). [_private/docs/lint-errors/vci02-before-script-override.md]\n", FILENAME, bs_line, top
                 bad = 1
@@ -56,14 +74,30 @@ check_file() {
                 printf "  %s:%d: VCI04: side-effect job \"%s\" matches the default branch before excluding schedules — fix: put `if: $CI_PIPELINE_SOURCE == \"schedule\"` + `when: never` before the branch rule (or annotate # vci04-ok: <why>). [_private/docs/lint-errors/vci04-schedule-before-branch.md]\n", FILENAME, main_line, top_full
                 bad = 1
             }
+            if (top_full != "" && !ok7) {
+                if (rel_env != "" && !rel_tag) {
+                    printf "  %s:%d: VCI07: job \"%s\" declares release environment \"%s\" without release-tier runner tags — fix: route the job to release-linux / release-macos / $RELEASE_TIER_* (or annotate # vci07-ok: <why>). [_private/docs/lint-errors/vci07-release-secret-runner-tier.md]\n", FILENAME, env_line, top_full, rel_env
+                    bad = 1
+                }
+                if (rel_env != "" && mr_active) {
+                    printf "  %s:%d: VCI07: job \"%s\" declares release environment \"%s\" on merge_request_event — fix: remove the MR rule or add `when: never` (or annotate # vci07-ok: <why>). [_private/docs/lint-errors/vci07-release-secret-runner-tier.md]\n", FILENAME, mr_line, top_full, rel_env
+                    bad = 1
+                } else if (rel_tag && mr_active) {
+                    printf "  %s:%d: VCI07: release-tier job \"%s\" matches merge_request_event — fix: exclude MR pipelines or use test-tier runner tags (or annotate # vci07-ok: <why>). [_private/docs/lint-errors/vci07-release-secret-runner-tier.md]\n", FILENAME, mr_line, top_full
+                    bad = 1
+                }
+            }
         }
         /^[^ \t#][^:]*:/ {
             flush()
             in_wf = ($0 ~ /^workflow:/)
             top_full = $0; sub(/:[ \t]*(#.*)?$/, "", top_full)
             top = top_full; sub(/:.*/, "", top)
-            has_ext = 0; has_bs = 0; has_ref = 0; ok2 = 0; ok4 = 0
+            has_ext = 0; has_bs = 0; has_ref = 0; ok2 = 0; ok4 = 0; ok7 = 0
             schedule_rule = 0; schedule_never = 0; unsafe_main = 0; main_line = 0
+            in_env = 0; rel_env = ""; env_line = 0
+            in_tags = 0; rel_tag = 0; tag_line = 0
+            mr_rule_pending = 0; mr_active = 0; mr_line = 0
         }
         /^workflow:/ { wf_line = NR }
         !/^[ \t]*#/ && /rust-base\.yml/ { rust_base = 1 }
@@ -73,16 +107,66 @@ check_file() {
         in_wf && /on_new_commit:[ \t]*(interruptible|conservative)/ { wf_cancel = 1 }
         /vci02-ok/  { ok2 = 1 }
         /vci04-ok/  { ok4 = 1 }
+        /vci07-ok/  { ok7 = 1 }
+        /^[ \t]{1,2}[A-Za-z_][A-Za-z0-9_-]*:/ {
+            in_env = 0
+            in_tags = 0
+        }
+        /^[ \t]{1,2}environment:/ {
+            in_env = 1
+            val = $0
+            sub(/^[ \t]*environment:[ \t]*/, "", val)
+            sub(/[ \t]*(#.*)?$/, "", val)
+            gsub(/^["\047]|["\047]$/, "", val)
+            if (is_release_env(val)) {
+                rel_env = val
+                env_line = NR
+            }
+        }
+        in_env && /^[ \t]+name:/ {
+            val = $0
+            sub(/^[ \t]*name:[ \t]*/, "", val)
+            sub(/[ \t]*(#.*)?$/, "", val)
+            gsub(/^["\047]|["\047]$/, "", val)
+            if (is_release_env(val)) {
+                rel_env = val
+                env_line = NR
+            }
+        }
+        /^[ \t]{1,2}tags:/ {
+            in_tags = 1
+            if ($0 ~ /(release-linux|release-macos|\$RELEASE_TIER_[A-Z0-9_]*)/) {
+                rel_tag = 1
+                tag_line = NR
+            }
+        }
+        in_tags && /^[ \t]+-[ \t]+/ {
+            if ($0 ~ /(release-linux|release-macos|\$RELEASE_TIER_[A-Z0-9_]*)/) {
+                rel_tag = 1
+                tag_line = NR
+            }
+        }
         /^[ \t]+extends:/        { has_ext = 1 }
         /^[ \t]+before_script:/  { has_bs = 1; bs_line = NR }
         /!reference \[[^]]*before_script[^]]*\]/ { has_ref = 1 }
         /^[ \t]+-[ \t]+if:/ {
+            if (mr_rule_pending) {
+                mr_active = 1
+                mr_rule_pending = 0
+            }
             schedule_rule = ($0 ~ /CI_PIPELINE_SOURCE[ \t]*==[ \t]*["\047]schedule["\047]/ &&
                 $0 !~ /&&|\|\|/)
+            if ($0 ~ /CI_PIPELINE_SOURCE[ \t]*==[ \t]*["\047]merge_request_event["\047]/) {
+                mr_rule_pending = 1
+                mr_line = NR
+            }
         }
         schedule_rule && /^[ \t]+when:[ \t]+never([ \t]|$)/ {
             schedule_never = 1
             schedule_rule = 0
+        }
+        mr_rule_pending && /^[ \t]+when:[ \t]+never([ \t]|$)/ {
+            mr_rule_pending = 0
         }
         /CI_COMMIT_BRANCH/ && (/CI_DEFAULT_BRANCH/ || /["\047]main["\047]/) {
             if (!schedule_never) {
@@ -90,8 +174,12 @@ check_file() {
                 main_line = NR
             }
         }
-        /git[ \t]+(pull|fetch|checkout|reset|push)/ && /\|\|[ \t]*(true|:)([ \t]|$)/ && !/vci03-ok/ {
+        !/^[ \t]*#/ && /git[ \t]+(pull|fetch|checkout|reset|push)/ && /\|\|[ \t]*(true|:)([ \t]|$)/ && !/vci03-ok/ {
             printf "  %s:%d: VCI03: || true swallows a state-changing git failure in CI (job continues on stale state) — fix: let git fail the job; prefer fetch + reset --hard over pull (or annotate # vci03-ok: <why>). [_private/docs/lint-errors/vci03-or-true-in-ci.md]\n", FILENAME, NR
+            bad = 1
+        }
+        !/^[ \t]*#/ && /git[ \t]+remote[ \t]+set-url/ && /\$\{?(PROJECT_ACCESS_TOKEN|CI_PUSH_TOKEN[A-Z0-9_]*)\}?/ && !/vci08-ok/ {
+            printf "  %s:%d: VCI08: git remote set-url persists a long-lived token in .git/config — fix: authenticate with an ephemeral GIT_ASKPASS helper and a credential-free remote URL (or annotate # vci08-ok: <why>). [_private/docs/lint-errors/vci08-token-in-git-remote-url.md]\n", FILENAME, NR
             bad = 1
         }
         END {

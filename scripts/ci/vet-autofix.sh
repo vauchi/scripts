@@ -298,7 +298,20 @@ fi
 
 git config user.name "vauchi-gitlab-runner"
 git config user.email "35099472-project-access-token@users.noreply.gitlab.com"
-git remote set-url origin "https://vauchi-gitlab-runner:${PROJECT_ACCESS_TOKEN}@gitlab.com/${CI_PROJECT_PATH}.git"
+ASKPASS=$(mktemp)
+trap 'rm -f "$ASKPASS"' EXIT
+chmod 700 "$ASKPASS"
+cat > "$ASKPASS" <<'EOF'
+#!/bin/sh
+case "$1" in
+  *[Uu]sername*) printf '%s\n' "vauchi-gitlab-runner" ;;
+  *) printf '%s\n' "$PROJECT_ACCESS_TOKEN" ;;
+esac
+EOF
+export GIT_ASKPASS="$ASKPASS"
+export GIT_TERMINAL_PROMPT=0
+git config --local credential.helper ""
+git remote set-url origin "https://vauchi-gitlab-runner@gitlab.com/${CI_PROJECT_PATH}.git"
 
 BRANCH="tidy/vet-autofix-$(date -u +%Y%m%d-%H%M%S)"
 COMMIT_MSG="tidy: auto-sync cargo-vet exemptions

@@ -278,6 +278,102 @@ workflow:
     - if: $CI_PIPELINE_SOURCE == "push"'
 assert_eq "VCI05 suppressed: exit 0" "0" "$rc"
 
+# ── VCI07: release environment must run on release-tier tags, never MRs (private#807) ─
+run_yml vci07env_wrong_runner 'package:android:
+  environment:
+    name: release-signing
+    action: prepare
+  tags: [linux, self-hosted]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/'
+assert_eq "VCI07 release env on test runner: exit 1" "1" "$rc"
+assert_eq "VCI07 release env on test runner: message carries ID" "1" \
+    "$(printf '%s' "$out" | grep -q 'VCI07:' && echo 1 || echo 0)"
+assert_eq "VCI07 release env on test runner: message names fix" "1" \
+    "$(printf '%s' "$out" | grep -qE 'VCI07: .+ — fix: .+' && echo 1 || echo 0)"
+
+run_yml vci07env_mr 'deploy:internal:
+  environment:
+    name: android-release
+  tags: [release-linux]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_TAG =~ /^v/'
+assert_eq "VCI07 release env on MR: exit 1" "1" "$rc"
+assert_eq "VCI07 release env on MR: message carries ID" "1" \
+    "$(printf '%s' "$out" | grep -q 'VCI07:' && echo 1 || echo 0)"
+
+run_yml vci07tag_mr 'build:release:
+  tags:
+    - release-macos
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"'
+assert_eq "VCI07 release-tier tag on MR: exit 1" "1" "$rc"
+assert_eq "VCI07 release-tier tag on MR: message carries ID" "1" \
+    "$(printf '%s' "$out" | grep -q 'VCI07:' && echo 1 || echo 0)"
+
+run_yml vci07ok_literal 'package:android:
+  environment:
+    name: release-signing
+    action: prepare
+  tags: [release-linux]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - if: $CI_COMMIT_TAG =~ /^v/'
+assert_eq "VCI07 release env on release-linux without MR: exit 0" "0" "$rc"
+
+run_yml vci07ok_var 'github-mirror:
+  environment:
+    name: github-mirror
+    action: prepare
+  tags: [$RELEASE_TIER_LINUX]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+assert_eq "VCI07 release env on RELEASE_TIER var: exit 0" "0" "$rc"
+
+run_yml vci07ok_nonrelease 'deploy:review:
+  environment:
+    name: review/$CI_COMMIT_REF_SLUG
+  tags: [docker]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"'
+assert_eq "VCI07 non-release environment ignored: exit 0" "0" "$rc"
+
+run_yml vci07sup 'package:android:
+  # vci07-ok: temporary rehearsal before runner rollout
+  environment:
+    name: release-signing
+  tags: [docker]'
+assert_eq "VCI07 suppressed: exit 0" "0" "$rc"
+
+# ── VCI08: no long-lived token persisted via git remote set-url (private#807) ─
+run_yml vci08pat 'auto-tag:version:
+  script:
+    - git remote set-url origin "https://vauchi-gitlab-runner:${PROJECT_ACCESS_TOKEN}@gitlab.com/${CI_PROJECT_PATH}.git"'
+assert_eq "VCI08 PROJECT_ACCESS_TOKEN in set-url: exit 1" "1" "$rc"
+assert_eq "VCI08: message carries ID" "1" \
+    "$(printf '%s' "$out" | grep -q 'VCI08:' && echo 1 || echo 0)"
+assert_eq "VCI08: message names fix" "1" \
+    "$(printf '%s' "$out" | grep -qE 'VCI08: .+ — fix: .+' && echo 1 || echo 0)"
+
+run_yml vci08push 'update:swift:
+  script:
+    - git remote set-url origin "https://vauchi-gitlab-runner:${CI_PUSH_TOKEN_SWIFT}@gitlab.com/vauchi/vauchi-platform-swift.git"'
+assert_eq "VCI08 CI_PUSH_TOKEN in set-url: exit 1" "1" "$rc"
+
+run_yml vci08clean 'auto-tag:version:
+  script:
+    - git remote set-url origin "https://vauchi-gitlab-runner@gitlab.com/${CI_PROJECT_PATH}.git"'
+assert_eq "VCI08 clean URL without token: exit 0" "0" "$rc"
+
+run_yml vci08sup 'auto-tag:version:
+  script:
+    - git remote set-url origin "https://vauchi-gitlab-runner:${PROJECT_ACCESS_TOKEN}@gitlab.com/${CI_PROJECT_PATH}.git" # vci08-ok: ephemeral test'
+assert_eq "VCI08 suppressed: exit 0" "0" "$rc"
+
 # ── non-tautology guard (CC-21): stub that always passes is caught ─────
 stub="$(mktemp)"; printf '#!/bin/sh\nexit 0\n' > "$stub"; chmod +x "$stub"
 ws="$(mktemp -d)"

@@ -68,7 +68,18 @@ sync:vendor-locales:
       [ -n "$BOT_NAME" ] && [ -n "$BOT_EMAIL" ] || { echo "ERROR: could not resolve the bot identity from PROJECT_ACCESS_TOKEN" >&2; exit 1; }
       git config user.name "$BOT_NAME"
       git config user.email "$BOT_EMAIL"
-      git remote set-url origin "https://vauchi-gitlab-runner:${PROJECT_ACCESS_TOKEN}@gitlab.com/${CI_PROJECT_PATH}.git"
+      ASKPASS=$(mktemp)
+      trap 'rm -f "$ASKPASS"' EXIT
+      chmod 700 "$ASKPASS"
+      printf '%s\n' '#!/bin/sh' \
+        'case "$1" in' \
+        '  *[Uu]sername*) printf "%s\n" "vauchi-gitlab-runner" ;;' \
+        '  *) printf "%s\n" "$PROJECT_ACCESS_TOKEN" ;;' \
+        'esac' > "$ASKPASS"
+      export GIT_ASKPASS="$ASKPASS"
+      export GIT_TERMINAL_PROMPT=0
+      git config --local credential.helper ""
+      git remote set-url origin "https://vauchi-gitlab-runner@gitlab.com/${CI_PROJECT_PATH}.git"
 
       BRANCH="chore/re-vendor-locales"
 
