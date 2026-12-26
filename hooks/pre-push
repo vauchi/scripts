@@ -525,14 +525,21 @@ if [[ "$_STAMP_SKIP" != "1" ]]; then
             ;;
         e2e)
             export E2E_BIN_DIR="${E2E_BIN_DIR:-$REPO_ROOT/.smoke-bin}"
-            # Local pre-push runs fast unit, config, release-lane, and
-            # harness-contract targets instead of the 25-30 min 6-device
-            # `--test it` matrix (which runs across isolated split lanes in CI).
+            # Local pre-push excludes only the 25-30 min multi-process
+            # integration binary (`it`, which runs across isolated split lanes
+            # in CI) while still running all unit tests and every fast
+            # `tests/*.rs` target (including newly added ones).
             # Set VAUCHI_E2E_PREPUSH_FULL=1 to run the full --all-targets suite.
             if [[ "${VAUCHI_E2E_PREPUSH_FULL:-0}" == "1" ]]; then
                 TEST_CMD+=(--all-targets)
+            elif [[ "${TEST_CMD[1]:-}" == "nextest" ]]; then
+                TEST_CMD+=(--all-targets -E 'not binary(=it)')
             else
-                TEST_CMD+=(--lib --test nextest_config --test relay_clock --test release_lanes --test yaml_loader)
+                TEST_CMD+=(--lib)
+                for _e2e_t in "$REPO_ROOT"/tests/*.rs; do
+                    [[ -f "$_e2e_t" ]] || continue
+                    TEST_CMD+=(--test "$(basename "$_e2e_t" .rs)")
+                done
             fi
             ;;
         desktop)
