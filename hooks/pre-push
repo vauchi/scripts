@@ -234,23 +234,6 @@ if [[ -f "$REPO_ROOT/Cargo.toml" && -f "$REPO_ROOT/Cargo.lock" ]]; then
     fi
 fi
 
-# ─── Plan-Task trailer advisory ──────────────────────────────────────
-if [[ -n "$BRANCH" && "$BRANCH" == feature/* ]]; then
-    COMMITS_WITHOUT_TRAILER=$(git -C "$REPO_ROOT" log origin/main..HEAD \
-        --format='%h %s' \
-        --invert-grep --grep='Plan-Task:' 2>/dev/null || true)
-    if [[ -n "$COMMITS_WITHOUT_TRAILER" ]]; then
-        COUNT=$(echo "$COMMITS_WITHOUT_TRAILER" | wc -l | tr -d ' ')
-        echo "⚠ ${COUNT} commit(s) on ${BRANCH} have no Plan-Task: trailer:"
-        echo "$COMMITS_WITHOUT_TRAILER" | head -5 | sed 's/^/  /'
-        if [[ $COUNT -gt 5 ]]; then
-            echo "  ... and $((COUNT - 5)) more"
-        fi
-        echo "  (This is informational — push continues)"
-        echo ""
-    fi
-fi
-
 # ─── Security-pattern scan ──────────────────────────────────────────
 # Scans diff for security-sensitive patterns that indicate regressions.
 # Patterns are repo-scoped. Blocking for definite violations, advisory
@@ -307,23 +290,6 @@ if ! _security_scan; then
     echo "BLOCKED: Security-pattern scan found violations."
     echo "  Fix the issues above, or add '// security-scan-ok: <reason>' to suppress."
     exit 1
-fi
-
-# ─── Rapid-session advisory ────────────────────────────────────────
-# Informational warning when pushing many commits — prompts review.
-
-if [[ -n "$BRANCH" && "$BRANCH" != "main" ]]; then
-    COMMIT_COUNT=$(git -C "$REPO_ROOT" rev-list --count origin/main..HEAD 2>/dev/null || echo "0")
-    if [[ "$COMMIT_COUNT" -ge 5 ]]; then
-        echo ""
-        echo "Pushing $COMMIT_COUNT commits — rapid session checklist:"
-        echo "  - FLAG_SECURE gated on BuildConfig.DEBUG?"
-        echo "  - QR data absent from log statements?"
-        echo "  - Debug intents guarded?"
-        echo "  - Zeroization complete in clear_sensitive()?"
-        echo "  (This is informational — push continues)"
-        echo ""
-    fi
 fi
 
 # ─── TDD stamp check ───────────────────────────────────────────────
@@ -459,21 +425,19 @@ if command -v markdownlint &>/dev/null; then
     fi
 fi
 
-# ─── CLAUDE.md references / orphan docs (workspace root only) ────────
-# Runs when the push touches CLAUDE.md, .claude/docs/, .claude/rules/,
-# or .claude/skills/. Script lives in vauchi/scripts — call through
-# the sub-repo checkout so CI and local share the same implementation.
-# Mirrors CI's lint:claude-md rules so failures surface locally, not
-# after a round-trip.
+# ─── AGENTS.md / CLAUDE.md references / orphan docs (workspace root only) ──
+# Runs when the push touches AGENTS.md, CLAUDE.md, .claude/docs/, or
+# .claude/skills/. Script lives in vauchi/scripts — call through the
+# sub-repo checkout so CI and local share the same implementation.
 
 CM_SCRIPT="$REPO_ROOT/scripts/scripts/check-claude-md.sh"
-if [[ -f "$REPO_ROOT/CLAUDE.md" && -x "$CM_SCRIPT" ]]; then
+if [[ ( -f "$REPO_ROOT/AGENTS.md" || -f "$REPO_ROOT/CLAUDE.md" ) && -x "$CM_SCRIPT" ]]; then
     CM_BASE=$(git -C "$REPO_ROOT" merge-base origin/main HEAD 2>/dev/null || echo "")
     if [[ -n "$CM_BASE" ]]; then
         CM_CHANGED=$(git -C "$REPO_ROOT" diff --name-only "$CM_BASE"...HEAD -- \
-            CLAUDE.md .claude/docs/ .claude/rules/ .claude/skills/ 2>/dev/null || true)
+            AGENTS.md CLAUDE.md .claude/docs/ .claude/skills/ 2>/dev/null || true)
     else
-        CM_CHANGED="CLAUDE.md"
+        CM_CHANGED="AGENTS.md"
     fi
     if [[ -n "$CM_CHANGED" ]]; then
         echo ""

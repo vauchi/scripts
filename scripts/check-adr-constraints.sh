@@ -127,7 +127,7 @@ check "exchange tests are pure input/output: events in, commands out, no double 
     "(struct|enum|trait)[[:space:]]+($TEST_DOUBLE_PREFIXES)[A-Za-z0-9_]*|impl([[:space:]]*<[^>]*>)?[[:space:]]+[^{;]*[[:space:]]for[[:space:]]+($TEST_DOUBLE_PREFIXES)[A-Za-z0-9_]*"
 
 if [ "$failures" -gt 0 ]; then
-    echo "check-adr-constraints: $failures rule(s) broken; see _private/.claude/rules/adr-constraints.md" >&2
+    echo "check-adr-constraints: $failures rule(s) broken" >&2
     exit 1
 fi
 echo "check-adr-constraints: clean"

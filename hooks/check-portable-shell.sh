@@ -261,7 +261,6 @@ done
 if [[ "$VIOLATIONS" -gt 0 ]]; then
     echo ""
     printf 'FAILED: %d file(s) with non-portable shell patterns.\n' "$VIOLATIONS"
-    echo "See: .claude/rules/portable-shell.md"
     exit 1
 fi
 

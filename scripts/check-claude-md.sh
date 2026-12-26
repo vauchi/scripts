@@ -19,7 +19,8 @@
 
 set -eu
 
-CLAUDE_MD="CLAUDE.md"
+CLAUDE_MD="AGENTS.md"
+[ -f "$CLAUDE_MD" ] || CLAUDE_MD="CLAUDE.md"
 DOCS_DIR=".claude/docs"
 RULES_DIR=".claude/rules"
 SKILLS_DIR=".claude/skills"
@@ -40,16 +41,20 @@ for ref in $(grep -oE '`[^`]*\.md`' "$CLAUDE_MD" | tr -d '`' | grep -E '\.claude
     fi
 done
 
-# 2. Detect orphaned docs. Search CLAUDE.md, rules/, skills/, and
-# sibling docs (transitive refs); filter the self-file from the
-# matches list so a doc cannot reference itself.
+# 2. Detect orphaned docs. Search AGENTS.md/CLAUDE.md, skills/, and
+# sibling docs (transitive refs), plus rules/ if present; filter the
+# self-file from the matches list so a doc cannot reference itself.
 # Portable: BusyBox grep lacks --exclude, hence the two-step approach.
+SEARCH_DIRS="$CLAUDE_MD $SKILLS_DIR $DOCS_DIR"
+[ -d "$RULES_DIR" ] && SEARCH_DIRS="$CLAUDE_MD $RULES_DIR $SKILLS_DIR $DOCS_DIR"
 for f in "$DOCS_DIR"/*.md; do
+    [ -f "$f" ] || continue
     name=$(basename "$f")
-    matches=$(grep -rl "$name" "$CLAUDE_MD" "$RULES_DIR" "$SKILLS_DIR" "$DOCS_DIR" 2>/dev/null \
+    # shellcheck disable=SC2086  # intentional word splitting of fixed relative dirs
+    matches=$(grep -rl "$name" $SEARCH_DIRS 2>/dev/null \
         | grep -v "^$DOCS_DIR/$name\$" || true)
     if [ -z "$matches" ]; then
-        echo "ORPHANED: $DOCS_DIR/$name (not referenced from CLAUDE.md, rules, skills, or sibling docs)"
+        echo "ORPHANED: $DOCS_DIR/$name (not referenced from $CLAUDE_MD, skills, or sibling docs)"
         errors=$((errors + 1))
     fi
 done

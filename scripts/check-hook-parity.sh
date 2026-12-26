@@ -29,7 +29,6 @@ CANONICAL="$ROOT/.claude/hooks/agent-adapter.sh"
 CODEX_ADAPTER="$ROOT/.codex/hooks/adapter.sh"
 KIMI_ADAPTER="$ROOT/.kimi-code/hooks/adapter.sh"
 CODEX_CONFIG="$ROOT/.codex/config.toml"
-KIMI_CONFIG="$ROOT/.kimi-code/config.toml"
 DRIFT=0
 
 problem() {
@@ -41,8 +40,7 @@ for required in \
     "$CANONICAL" \
     "$CODEX_ADAPTER" \
     "$KIMI_ADAPTER" \
-    "$CODEX_CONFIG" \
-    "$KIMI_CONFIG"; do
+    "$CODEX_CONFIG"; do
     [[ -f "$required" ]] || problem "missing ${required#"$ROOT/"}"
 done
 
@@ -68,12 +66,6 @@ if [[ -f "$CODEX_CONFIG" ]] \
     && grep 'command = .*\.codex/hooks/' "$CODEX_CONFIG" \
         | grep -v '\.codex/hooks/adapter\.sh' >/dev/null 2>&1; then
     problem ".codex/config.toml bypasses its adapter"
-fi
-
-if [[ -f "$KIMI_CONFIG" ]] \
-    && grep 'command = .*\.kimi-code/hooks/' "$KIMI_CONFIG" \
-        | grep -v '\.kimi-code/hooks/adapter\.sh' >/dev/null 2>&1; then
-    problem ".kimi-code/config.toml bypasses its adapter"
 fi
 
 # Every mode the canonical adapter dispatches must be registered by each

@@ -69,8 +69,6 @@ ADAPTER
         > "$WORK/.codex/hooks/adapter.sh"
     printf 'bash "$PROJECT_DIR/.claude/hooks/agent-adapter.sh" kimi "$MODE"\n' \
         > "$WORK/.kimi-code/hooks/adapter.sh"
-    printf 'command = "bash .kimi-code/hooks/adapter.sh pre-bash"\n' \
-        > "$WORK/.kimi-code/config.toml"
     printf 'command = "/bin/bash .codex/hooks/adapter.sh pre-bash"\ncommand = "/bin/bash .codex/hooks/adapter.sh post-bash"\n' \
         > "$WORK/.codex/config.toml"
 }
@@ -100,11 +98,6 @@ fixture
 printf '#!/bin/bash\n' > "$WORK/.kimi-code/hooks/legacy-copy.sh"
 parity --strict "$WORK" >/dev/null 2>&1; code=$?
 ck "legacy Kimi hook copy fails strict mode" "$([[ $code -eq 1 ]] && echo 0 || echo 1)"
-
-fixture
-printf 'command = "bash .kimi-code/hooks/legacy-copy.sh"\n' >> "$WORK/.kimi-code/config.toml"
-parity --strict "$WORK" >/dev/null 2>&1; code=$?
-ck "direct Kimi hook routing fails strict mode" "$([[ $code -eq 1 ]] && echo 0 || echo 1)"
 
 fixture
 kimi_user_config pre-bash          # post-bash missing
